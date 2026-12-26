@@ -88,15 +88,20 @@ jobs:
           cache: true
       - run: flutter pub get
         working-directory: mobile
-      # Android only updates an installed app when the key matches, so a build
-      # without the real key is a compile check and is not uploaded.
+      # Android only updates an installed app when the key matches. Without the
+      # real key, a throwaway one lets the build finish and nothing is uploaded.
       - name: Set up signing
-        if: env.SIGNING_KEY != ''
         working-directory: mobile/android
         env:
           SIGNING_PASSWORD: ${{ secrets.POD_KEYSTORE_PASSWORD }}
         run: |
-          echo "$SIGNING_KEY" | base64 -d > pod-release.jks
+          if [ -n "$SIGNING_KEY" ]; then
+            echo "$SIGNING_KEY" | base64 -d > pod-release.jks
+          else
+            SIGNING_PASSWORD="$(openssl rand -hex 20)"
+            keytool -genkeypair -keystore pod-release.jks -alias pod -dname CN=throwaway \
+              -storepass "$SIGNING_PASSWORD" -keypass "$SIGNING_PASSWORD" -keyalg RSA -keysize 2048
+          fi
           printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=pod\nstoreFile=../pod-release.jks\n' \
             "$SIGNING_PASSWORD" "$SIGNING_PASSWORD" > key.properties
       - name: Build
