@@ -69,6 +69,12 @@ pub struct TaskInfo {
     pub id: String,
     pub task_type: String,
     pub user_id: i32,
+    /// What the task is about, usually an episode.
+    #[serde(default)]
+    pub item_id: Option<i32>,
+    /// `item_id` is a YouTube video's.
+    #[serde(default)]
+    pub is_youtube: bool,
     pub status: TaskStatus,
     pub progress: f64,
     pub message: Option<String>,
@@ -111,6 +117,8 @@ pub struct TaskUpdate {
     pub task_type: String,
     #[serde(default)]
     pub item_id: Option<i32>,
+    #[serde(default)]
+    pub is_youtube: bool,
     pub progress: f64,
     pub status: TaskStatus,
     pub details: serde_json::Value,
@@ -321,19 +329,42 @@ impl TaskManager {
         user_id: i32,
         item_id: Option<i32>,
     ) -> AppResult<String> {
+        self.create_item_task(task_type, user_id, item_id, false, (None, None)).await
+    }
+
+    /// A task about an episode or video, named after it and its podcast so its card says what
+    /// it's for.
+    pub async fn create_media_task(&self, task_type: &str, user_id: i32, media: crate::services::media::MediaRef) -> AppResult<String> {
+        let names = self.db.get_media_names(media, user_id).await.unwrap_or_else(|e| {
+            tracing::warn!("Could not look up the names of {}: {}", media, e);
+            (None, None)
+        });
+        self.create_item_task(task_type.to_string(), user_id, Some(media.id()), media.is_video(), names).await
+    }
+
+    async fn create_item_task(
+        &self,
+        task_type: String,
+        user_id: i32,
+        item_id: Option<i32>,
+        is_youtube: bool,
+        (episode_title, podcast_name): (Option<String>, Option<String>),
+    ) -> AppResult<String> {
         let task_id = Uuid::new_v4().to_string();
         let task = TaskInfo {
             id: task_id.clone(),
             task_type: task_type.clone(),
             user_id,
+            item_id,
+            is_youtube,
             status: TaskStatus::Pending,
             progress: 0.0,
             message: None,
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
             result: None,
-            episode_title: None,
-            podcast_name: None,
+            episode_title,
+            podcast_name,
             completed_at: None,
             art_url: None,
             detail: None,
@@ -365,6 +396,8 @@ impl TaskManager {
             id: task_id.clone(),
             task_type: task_type.clone(),
             user_id,
+            item_id,
+            is_youtube: false,
             status: TaskStatus::Pending,
             progress: 0.0,
             message: None,
@@ -397,13 +430,23 @@ impl TaskManager {
         &self,
         task: &TaskInfo,
         item_id: Option<i32>,
-        details: serde_json::Value,
+        mut details: serde_json::Value,
     ) -> TaskUpdate {
+        // Every update names the episode and podcast once the task knows them, so a card keeps
+        // its title between updates that don't pass one.
+        if details.is_object() {
+            for (key, name) in [("episode_title", &task.episode_title), ("podcast_name", &task.podcast_name)] {
+                if let (Some(name), None) = (name, details.get(key)) {
+                    details[key] = serde_json::json!(name);
+                }
+            }
+        }
         TaskUpdate {
             task_id: task.id.clone(),
             user_id: task.user_id,
             task_type: task.task_type.clone(),
-            item_id,
+            item_id: item_id.or(task.item_id),
+            is_youtube: task.is_youtube,
             progress: task.progress,
             status: task.status.clone(),
             details,

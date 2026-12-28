@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:pinepods_mobile/entities/plugin.dart';
+import 'package:pinepods_mobile/ui/widgets/plugin_actions.dart';
 import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
@@ -878,6 +880,12 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
                               title: _episode!.episodeTitle,
                               onPlayFrom: _playFrom,
                             ),
+                          if (_userId != null && _episode!.episodeId > 0 && !_episode!.isYoutube)
+                            EpisodeChaptersSection(
+                              episodeId: _episode!.episodeId,
+                              onPlayFrom: _playFrom,
+                              onMade: () => _audioService?.refreshChapters(_episode!, _userId!),
+                            ),
                           if (_userId != null && _episode!.episodeId > 0)
                             NotesSection(
                               target: NoteTarget.episode(_episode!.episodeId, isYoutube: _episode!.isYoutube),
@@ -1155,6 +1163,7 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (sheetContext) {
         void run(VoidCallback action) {
           Navigator.pop(sheetContext);
@@ -1162,7 +1171,8 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
         }
 
         return SafeArea(
-          child: Column(
+          child: SingleChildScrollView(
+              child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
@@ -1189,8 +1199,15 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
                 title: Text(L.of(context)!.share_episode),
                 onTap: () => run(_shareEpisode),
               ),
+              if (e.episodeId > 0)
+                PluginMenuSection(
+                  target: PluginTarget.episode(e.episodeId, isYoutube: e.isYoutube),
+                  headerPadding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                  onPicked: () => Navigator.pop(sheetContext),
+                  row: (icon, text, onTap) => ListTile(leading: Icon(icon), title: Text(text), onTap: onTap),
+                ),
             ],
-          ),
+          )),
         );
       },
     );

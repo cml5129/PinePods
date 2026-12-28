@@ -44,7 +44,8 @@ The API decodes the episode with `ffmpeg` and sends each chunk as WAV with only 
 With the language model set to *Remote* (OpenAI-compatible `/chat/completions`) or
 *Anthropic* (Messages API) and a URL filled in, the API calls the LLM itself, with the same
 prompt, windows, span merging and 429/5xx retries as this service. `AI_LLM_MAX_TOKENS`
-(default 1024) and `AI_LLM_MAX_RETRIES` (default 4) set on the API container apply. Only the
+(default 1024) and `AI_LLM_MAX_RETRIES` (default 4) set on the API container apply. With a reasoning
+model on Ollama, set `AI_LLM_REASONING_EFFORT=none` there so it answers without thinking first. Only the
 *Local (bundled)* model and model pulls need this container.
 
 ## Dynamic ads

@@ -1,7 +1,8 @@
 {
   "notes": {
-    "title": "Notes",
+    "title": "Notes & clips",
     "my_notes": "My notes",
+    "see_all": "All notes & clips",
     "private": "Only you can see this",
     "mark_now": "Mark this moment",
     "mark_added": "Moment marked",
@@ -93,7 +94,7 @@
   },
   "shared_links": {
     "title": "Shared Links",
-    "description": "Manage episode links you have shared. You can extend their expiry or remove them before they expire.",
+    "description": "Manage the episode and clip links you have shared. You can change when they expire or remove them before that.",
     "episode": "Episode",
     "podcast": "Podcast",
     "expires": "Expires",
@@ -106,7 +107,20 @@
     "delete_link_confirm": "Are you sure you want to delete this shared link? Anyone with the link will lose access.",
     "extend_link": "Extend Shared Link",
     "extend_link_description": "How many days would you like to add to this link's expiry?",
-    "days_to_extend": "Days to extend"
+    "days_to_extend": "Days to extend",
+    "episodes": "Episodes",
+    "clips": "Clips",
+    "clip": "Clip",
+    "no_clip_links": "You have no shared clips.",
+    "copy_link": "Copy link",
+    "link_copied": "Link copied",
+    "change_end": "Change expiry",
+    "works_for": "From today, the link works for",
+    "change_failed": "Couldn't change the link",
+    "deleted": "Link deleted",
+    "expires_on": "Expires {date}",
+    "extended": "Link extended",
+    "load_failed": "Couldn't load your shared links"
   },
   "api_keys": {
     "api_id": "API ID",
@@ -126,7 +140,14 @@
     "new_api_key_created": "New Api Key Created",
     "ok": "OK",
     "request_api_key": "Request API Key",
-    "user": "User"
+    "user": "User",
+    "about": "Keys let other apps and scripts sign in to this server as you.",
+    "create": "New key",
+    "create_failed": "Couldn't create an API key",
+    "created_on": "Created {date}",
+    "none": "No API keys yet.",
+    "server_key": "Used by the server",
+    "this_browser": "This browser"
   },
   "app_drawer": {
     "discover_hosts": "Discover Hosts",
@@ -148,7 +169,7 @@
     "section_library": "Library",
     "section_explore": "Explore",
     "inbox": "Inbox",
-    "notes": "Notes"
+    "notes": "Notes & clips"
   },
   "link_episode": {
     "open": "Add from a link",
@@ -221,6 +242,7 @@
     "picture_off": "Turn the picture off",
     "picture_on": "Turn the picture on",
     "chapters": "Chapters",
+    "could_not_play": "This episode couldn't be played. Its audio may be missing or unreachable.",
     "live": "Live",
     "no_audio_playing": "No audio playing",
     "no_chapters_available": "No chapters available",
@@ -302,7 +324,10 @@
     "delete_backup": "Delete backup",
     "confirm_delete_backup": "Delete this backup file?",
     "backup_deleted": "Backup file deleted successfully.",
-    "failed_to_delete_backup": "Failed to delete backup: "
+    "failed_to_delete_backup": "Failed to delete backup: ",
+    "manual_about": "Backups in the server's backup directory. You can also download one straight to this computer.",
+    "password_about": "The password of the PostgreSQL or MySQL database PinePods uses.",
+    "scheduled_about": "Backs up the whole server to its backup directory."
   },
   "common": {
     "add": "Add",
@@ -363,7 +388,14 @@
     "feed_url_placeholder": "https://bestpodcast.com/feed.xml",
     "password_optional": "Password (optional)",
     "podcast_successfully_added": "Podcast Successfully Added",
-    "username_optional": "Username (optional)"
+    "username_optional": "Username (optional)",
+    "address_hint": "For private and premium podcasts, or any that search can't find.",
+    "address_label": "Feed address",
+    "channel_label": "Channel",
+    "kind": "What to add",
+    "kind_feed": "Podcast feed",
+    "kind_youtube": "YouTube channel",
+    "needs_sign_in": "The feed needs a username and password"
   },
   "local_podcast": {
     "add_button": "Add Local Podcast",
@@ -384,9 +416,17 @@
     "select_a_folder": "Select a folder",
     "no_subfolders": "No subfolders here.",
     "cancel": "Cancel",
-    "select_this_folder": "Select this folder"
+    "select_this_folder": "Select this folder",
+    "folder": "Folder",
+    "artwork_failed": "The podcast was added, but its artwork wasn't",
+    "artwork_formats": "JPG, PNG, GIF or WebP",
+    "artwork_detected": "Found in the folder",
+    "list_failed": "Couldn't list the folders",
+    "up": "Up",
+    "audio_files": "Audio files: {count}"
   },
   "custom_theme_creator": {
+    "create_failed": "Couldn't create the theme",
     "create_theme": "Create Theme",
     "my_theme": "My Theme",
     "preview": "Preview",
@@ -541,7 +581,16 @@
     "testing": "Testing...",
     "update_settings": "Update Settings",
     "username": "Username",
-    "yes": "Yes"
+    "yes": "Yes",
+    "fill_in_for": "Fill in for",
+    "is_set_up": "Set up",
+    "not_set_up": "Not set up",
+    "password_keep": "Leave blank to keep the saved password.",
+    "sign_in": "Sign in to the mail server",
+    "sign_in_about": "Most mail servers need a username and password.",
+    "test_about": "Uses what's entered above, saved or not.",
+    "test_message": "This is a test email from your PinePods server. Your email settings work.",
+    "test_needs_password": "type the password again to send a test"
   },
   "episode_edit": {
     "title": "Edit details",
@@ -591,7 +640,6 @@
     "unable_to_display_episode": "Unable to display episode",
     "unable_to_retrieve_url": "Unable to retrieve URL",
     "unsave": "Unsave",
-    "view_transcript": "View Transcript",
     "ai_transcript": "AI Transcript",
     "transcribe_episode": "Transcribe this episode",
     "transcribe_starting": "Starting…",
@@ -605,9 +653,7 @@
     "transcript_ai": "AI",
     "generate_ai_transcript": "Generate with AI",
     "regenerate_ai_transcript": "Regenerate with AI",
-    "view_ai_transcript": "View AI transcript",
     "transcript_uploaded_source": "Uploaded",
-    "view_uploaded_transcript": "View uploaded transcript",
     "upload_transcript": "Upload a transcript",
     "upload_transcript_hint": "A .txt, .vtt or .srt file, up to 5 MB. Only you see it.",
     "replace_transcript": "Replace uploaded transcript",
@@ -621,6 +667,7 @@
     "detect_ads": "Detect ads with AI",
     "detected_ads": "Detected ads",
     "ad_skipping": "Skipping",
+    "ad_from_sponsorblock": "From SponsorBlock, following your SponsorBlock settings",
     "ad_kept": "Kept",
     "ad_detection_started": "Ad detection started — this can take a while.",
     "ad_detection_error": "Could not start ad detection",
@@ -632,6 +679,18 @@
     "ad_accuracy_match": "Ads were found on your server download, so skips line up exactly.",
     "ad_accuracy_mismatch": "Your server download is a different copy from the one these ads were found on, so their times may be off. Detect ads again to match your download.",
     "ad_accuracy_streaming": "You're streaming this episode. If the podcast inserts ads dynamically, they can sit at different times than detected; Pinepods only skips them when the stream's length matches the analyzed copy. Download it to the server for exact skips.",
+    "transcribing_now": "Transcribing…",
+    "transcribe_queued": "Waiting for its turn to be transcribed…",
+    "transcribe_failed": "The transcript couldn't be made",
+    "detecting_ads": "Looking for ads…",
+    "ad_detection_downloading": "Downloading to the server. Ads are looked for when it's done.",
+    "ad_detection_failed": "Looking for ads didn't work",
+    "no_ads_found": "No ads found in this episode.",
+    "job_leave_hint": "This can take a while. You can leave this page.",
+    "transcript_more": "More transcript options",
+    "download_transcript_as": "Download as {format}",
+    "try_again": "Try again",
+    "dismiss": "Dismiss",
     "ad_skip_this": "Skip this ad",
     "ad_keep_this": "Keep this ad",
     "transcript_find": "Find in transcript",
@@ -858,7 +917,8 @@
     "download_export_opml": "Download/Export OPML",
     "error_exporting_opml": "Error exporting OPML: ",
     "export_description": "You can export an OPML file containing your Podcasts here. This file can then be imported if you want to switch to a different podcast app or simply want a backup of your files just in case. Note, if you are exporting to add your podcasts to AntennaPod the Nextcloud Options below might better suit your needs. If you're an admin a full server backup might be a better solution as well on the Admin Settings Page.",
-    "export_options": "Export Options:"
+    "export_options": "Export Options:",
+    "about": "A list of the podcasts you follow, which any podcast app can import."
   },
   "feed": {
     "no_recent_episodes_description": "You can add new podcasts by using the search bar above. Search for your favorite podcast and click the plus button to add it.",
@@ -963,9 +1023,12 @@
     "import_description": "You can Import an OPML of podcasts here. If you're migrating from a different podcast app this is probably the solution you want. Most podcast apps allow you to export a backup of your saved podcasts to an OPML file and this option can easily import them into Pinepods. Note that this process can take awhile and you don't have to stay on this page while it imports. If you think it might be stuck, it's probably not.",
     "import_options": "Import Options:",
     "import_progress": "Import Progress",
-    "import_tip": "💡 After importing, you can link the new podcasts to their Podcast Index entries under Match Podcasts to Podcast Index. It gives host and guest lookups one more way to find them.",
-    "import_verification_text": "The following podcasts were found. Please unselect any podcasts you don't want to add, and then click the button below. A large amount of podcasts will take a little while to parse all the feeds and add them. The loading animation will disappear once all complete. Be patient!",
-    "opml_import_completed": "OPML Import Completed! You can link the new podcasts to their Podcast Index entries under Match Podcasts to Podcast Index, which gives host and guest lookups one more way to find them."
+    "import_tip": "After importing, you can link the new podcasts to their Podcast Index entries under Match Podcasts to Podcast Index. It gives host and guest lookups one more way to find them.",
+    "import_verification_text": "Untick any you don't want. Adding a lot of podcasts takes a while, and carries on if you leave this page.",
+    "opml_import_completed": "OPML Import Completed! You can link the new podcasts to their Podcast Index entries under Match Podcasts to Podcast Index, which gives host and guest lookups one more way to find them.",
+    "opml_file": "OPML file",
+    "found": "{count} podcasts found",
+    "import_count": "Import {count}"
   },
   "demo": {
     "banner_active": "Demo account, deleted in {time}.",
@@ -1089,7 +1152,16 @@
     "step_scan": "Scan this QR code with your authenticator app",
     "step_manual": "Can't scan it? Enter this key instead",
     "step_enter": "Enter the 6-digit code it shows",
-    "code_wrong": "That code didn't match. Wait for the next one and try again."
+    "code_wrong": "That code didn't match. Wait for the next one and try again.",
+    "about": "Asks for a code from your authenticator app when you sign in.",
+    "app_label": "Authenticator app",
+    "is_on": "On",
+    "set_up": "Set up",
+    "turn_off": "Turn off",
+    "turn_off_message": "Signing in will only need your password.",
+    "turn_off_title": "Turn off two-factor sign-in?",
+    "turned_off": "Two-factor sign-in is off",
+    "turned_on": "Two-factor sign-in is on"
   },
   "navigation": {
     "downloads": "Downloads",
@@ -1102,7 +1174,23 @@
     "saved": "Saved",
     "search": "Search",
     "unmatched_podcasts_notification": "📻 You have {count} podcast(s) that aren't linked to Podcast Index. Linking them under Settings → Match Podcasts to Podcast Index gives host and guest lookups one more way to find them.",
-    "collections": "Collections"
+    "collections": "Collections",
+    "stats": "Stats"
+  },
+  "navigation_settings": {
+    "title": "Navigation",
+    "description": "Which pages are in the menu, and what the button in the top bar opens.",
+    "shortcut": "Top bar button",
+    "shortcut_about": "The button next to the search box. It's the queue unless you choose another page. The queue also opens from the player.",
+    "menu": "Menu",
+    "menu_about": "Drag pages into the order you like, and turn off the ones you don't use. A page that's off still opens from a link.",
+    "feed_about": "Every new episode of the last 30 days, newest first.",
+    "inbox_about": "The new episodes you haven't played, queued, saved, downloaded or dismissed yet.",
+    "reset": "Reset to default",
+    "show": "Show {page}",
+    "move_up": "Move {page} up",
+    "move_down": "Move {page} down",
+    "load_failed": "Couldn't load your menu"
   },
   "nextcloud_options": {
     "gpodder_sync_description": "GPodder synchronization allows you to manage your podcast subscriptions across multiple devices. Here you can manage devices registered with your GPodder account and control synchronization."
@@ -1322,7 +1410,20 @@
     "username_password_or_token": "Choose either username/password OR access token, not both",
     "http_endpoint_url": "HTTP Endpoint URL",
     "token_authentication": "Auth Token",
-    "http_method": "HTTP Method"
+    "http_method": "HTTP Method",
+    "enable_about": "Tells you about new episodes of podcasts that have notifications turned on.",
+    "load_failed": "Couldn't load the notification settings",
+    "none_on": "None turned on",
+    "ntfy_access_token": "Access token",
+    "ntfy_password": "Password",
+    "ntfy_sign_in": "Sign in with a username and password, or an access token",
+    "ntfy_username": "Username",
+    "required": "This is needed to send notifications",
+    "save_settings_failed": "Couldn't save the notification settings",
+    "sending_to": "Sending to {names}",
+    "settings_saved_success": "Notification settings saved",
+    "test_notification_failed": "Couldn't send a test notification",
+    "test_notification_success": "Test notification sent"
   },
   "oauth_callback": {
     "api_key_not_found": "API key not found",
@@ -1394,7 +1495,14 @@
     "github_no_standard_scopes": "GitHub does not support standard OIDC scopes.",
     "standard_oidc_scopes": "Standard OIDC Scopes",
     "github_scopes": "GitHub Scopes",
-    "google_scopes": "Google Scopes"
+    "google_scopes": "Google Scopes",
+    "about": "Let people sign in with an identity provider such as Authentik, Keycloak or Google.",
+    "addresses": "Endpoints",
+    "button": "Sign-in button",
+    "claims": "Claims and roles",
+    "remove_message": "People who sign in with it won't be able to until it's added again.",
+    "remove_title": "Remove {name}?",
+    "secret_keep": "Leave blank to keep the saved secret."
   },
   "people": {
     "add_people": "Add people",
@@ -1683,7 +1791,12 @@
     "loading_podcasts": "Loading Podcasts...",
     "no_matches_found": "No Matches Found",
     "try_manual_search": "Try a manual search below.",
-    "search_off": "Search is turned off on this server, so only matching by Podcast Index id works."
+    "search_off": "Search is turned off on this server, so only matching by Podcast Index id works.",
+    "change_failed": "Couldn't change the podcast",
+    "load_failed": "Couldn't load the podcasts",
+    "matched": "Podcast matched",
+    "pick_entry": "Pick its Podcast Index entry",
+    "search_failed": "Couldn't search the Podcast Index"
   },
   "podcast_layout": {
     "add": "Add podcast",
@@ -1782,6 +1895,9 @@
   "queue": {
     "no_queued_episodes_found": "No Queued Episodes Found",
     "no_queued_episodes_found_state_none": "No Queued Episodes Found - State is None",
+    "clear": "Clear queue",
+    "clear_question": "Take every episode out of the queue?",
+    "load_failed": "Couldn't load the queue",
     "queue": "Queue",
     "queue_episodes_instructions": "You can queue episodes by clicking the context button on each episode and clicking 'Queue Episode'. Doing this will play episodes in order of the queue after the currently playing episode is complete."
   },
@@ -1813,7 +1929,11 @@
     "selected_file_warning": "This will overwrite all current data with the selected backup.",
     "restore_from_selected": "Restore From Selected",
     "restoring_database": "Restoring database...",
-    "dont_close_window": "This may take a few minutes. Please don't close this window."
+    "dont_close_window": "This may take a few minutes. Please don't close this window.",
+    "confirm_title": "Restore this server?",
+    "from_server": "Backup on the server",
+    "from_upload": "Upload a file",
+    "started": "The restore has started"
   },
   "restore_overlay": {
     "title": "Server restore in progress",
@@ -1949,7 +2069,7 @@
     "edit_existing_user": "Edit Existing User",
     "email": "Email",
     "email_settings": "Email Settings",
-    "enable_disable_rss_feeds": "Enable/Disable RSS Feeds",
+    "enable_disable_rss_feeds": "RSS Feeds",
     "enter_email": "Enter email address",
     "enter_full_name": "Enter full name",
     "enter_new_password": "Enter new password",
@@ -1988,7 +2108,7 @@
     "timezone": "Timezone",
     "user_id": "User ID",
     "user_management": "User Management",
-    "user_management_description": "You can manage users here. Click a user in the table to manage settings for that existing user or click 'Create New' to add a new user. Note that the background_tasks user will always show and cannot be edited.",
+    "user_management_description": "Everyone with an account on this server. You can add, edit and delete users here.",
     "user_self_service_settings": "User Self Service Settings",
     "user_settings": "User Settings",
     "username": "Username",
@@ -2016,7 +2136,14 @@
     "episode_labels": "Episode labels",
     "inbox_settings": "Inbox",
     "page_inbox": "Inbox & labels",
-    "page_desktop": "Desktop app"
+    "page_desktop": "Desktop app",
+    "account_save_failed": "Couldn't save your account",
+    "account_saved": "Account saved",
+    "email_hint": "Used to reset your password.",
+    "load_account_failed": "Couldn't load your account",
+    "password_about": "Changes it for every device you sign in on.",
+    "password_change_failed": "Couldn't change the password",
+    "password_changed": "Password changed"
   },
   "shared_episode": {
     "episode_transcript": "Episode Transcript",
@@ -2032,6 +2159,7 @@
     "failed_to_update_start_page": "Failed to update start page: ",
     "feed": "Feed",
     "home": "Home",
+    "inbox": "Inbox",
     "people_subscriptions": "People Subscriptions",
     "podcasts": "Podcasts",
     "queue": "Queue",
@@ -2049,7 +2177,11 @@
     "podcast_count_description": "The number shown on each podcast on the Podcasts page.",
     "podcast_count_total": "All episodes",
     "podcast_count_unplayed": "Unplayed episodes",
-    "failed_to_update_podcast_count": "Couldn't save the episode count setting: "
+    "failed_to_update_podcast_count": "Couldn't save the episode count setting: ",
+    "gravatar": "Use my Gravatar",
+    "gravatar_about": "Loads your picture from gravatar.com, using a hash of your email.",
+    "start_page": "Start page",
+    "start_page_about": "The page you see first."
   },
   "time_formats": {
     "12_hour": "12 Hour",
@@ -2132,12 +2264,19 @@
     "error_not_downloaded": "Download the video to the server first, then play it on {name}.",
     "error_nothing_next": "Nothing comes next.",
     "error_failed": "{name} didn't do that.",
-    "that_device": "That device"
+    "error_invalid": "{name} can't be set to that.",
+    "error_unsupported": "{name} can't do that.",
+    "that_device": "That device",
+    "more_controls": "More controls",
+    "fewer_controls": "Fewer controls",
+    "not_known": "Not known"
   },
   "user_self_service": {
     "enable_user_self_service": "Enable User Self Service",
     "self_service_description": "You can enable or disable user self service setup here. That is as it sounds. Once enabled there's a button on the login screen that allows users to set themselves up. It's highly recommended that if you enable this option you disable server downloads and setup the email settings so users can do self service password resets. If you'd rather not enable this you can just set new users up manually using User Settings above.",
-    "user_self_service_settings": "User Self Service Settings:"
+    "user_self_service_settings": "User Self Service Settings:",
+    "about": "Anyone who can open the sign-in page can create an account. Set up email so they can reset their own passwords, and think about turning off server downloads.",
+    "change_failed": "Couldn't change the setting"
   },
   "user_stats": {
     "about_text": "Thanks for using Pinepods! This app was born from a love for podcasts, of homelabs, and a desire to have a secure and central location to manage personal data. Feel free to reach out for questions and open an issue if you have ideas for new features. Pull Requests on this software are welcome and encouraged. If you feel that you've gotten use out of this software and are thankful for it's existence donations to my Buymeacoffee are welcome but never required. Lastly, this app will ALWAYS remain open source.",
@@ -2356,6 +2495,8 @@
     "auto_transcribe_all_desc": "Transcribe episodes of every subscribed podcast, not just the ones opted in.",
     "auto_detect_ads_all": "Auto-detect ads on every podcast",
     "auto_detect_ads_all_desc": "Scan every new transcript for ads, not just on podcasts opted in. Needs a transcript.",
+    "auto_chapters": "Make chapters automatically",
+    "auto_chapters_desc": "When an episode without chapters is transcribed, divide it into chapters. Needs a language model.",
     "auto_when": "Which episodes",
     "auto_when_desc": "Queued: an episode is transcribed, and scanned for ads if that's on, once someone adds it to their queue or plays it. A podcast can still be set to do every new episode.",
     "auto_when_new": "Every new episode",
@@ -2380,7 +2521,10 @@
     "enable_ai": "AI features",
     "enable_ai_desc": "When off, every AI feature is hidden for all users and no AI work runs, even with the AI container connected.",
     "llm_remote_desc": "Transcript text is sent to this service.",
-    "llm_also_asks": "Also answers questions about transcripts and writes episode summaries. The questions go to the same model."
+    "llm_also_asks": "Also answers questions about transcripts and writes episode summaries. The questions go to the same model.",
+    "automatic": "Automatic",
+    "not_used": "Not used",
+    "pull_about": "Download a model into the AI container, or onto the Ollama server set above."
   },
   "ytdlp_settings": {
     "intro": "YouTube support relies on yt-dlp, which Google's changes break regularly. The bundled binary updates itself so YouTube fixes don't have to wait for a PinePods release.",
@@ -2810,6 +2954,11 @@
     "summary_hint": "Get the key points of this episode, each with the time it comes up.",
     "summary_note": "Written by AI from the transcript, which can be wrong.",
     "summary_yours": "Written by AI from the transcript you uploaded. Only you can see it.",
+    "make_chapters": "Make chapters",
+    "chapters_hint": "Divide this episode into chapters, to see what it covers and jump to it.",
+    "chapters_note": "Made by AI from the transcript, which can be wrong.",
+    "chapters_approximate": "They were made from another copy of the audio, so times can be off by the length of an ad.",
+    "chapters_again": "Make them again",
     "ask_episode": "Ask about this episode",
     "ask_podcast": "Ask about this podcast",
     "catch_up": "Catch me up",
@@ -2829,5 +2978,123 @@
     "skip_phrases_hint": "One word or phrase per line, in any case.",
     "saved": "Auto-queue filter saved",
     "save_failed": "Couldn't save the auto-queue filter"
+  },
+  "recap": {
+    "title": "Where was I?",
+    "one_day": "You last played this yesterday.",
+    "days": "You last played this {count} days ago.",
+    "offer": "Want a short recap of what you've heard so far?",
+    "make": "Recap",
+    "recent": "Just before you stopped:",
+    "back": "Back to {time}",
+    "note": "Written by AI from the transcript up to {time}, which can be wrong.",
+    "remote_notice": "The transcript up to where you stopped is sent to the external AI service your admin set up.",
+    "dismiss": "Dismiss",
+    "turn_off": "Don't offer recaps",
+    "turned_off": "Recaps won't be offered anymore. You can turn them on again in Settings.",
+    "setting": "Where was I?",
+    "setting_description": "When you go on with an episode after a break, get a recap of what you've already heard. It never gives away what's next. Only for episodes with a transcript.",
+    "mode_off": "Off",
+    "mode_ask": "Ask me",
+    "mode_auto": "Show automatically",
+    "after": "Offer a recap after",
+    "after_description": "How long you haven't played the episode.",
+    "after_1": "1 day",
+    "after_3": "3 days",
+    "after_7": "1 week",
+    "after_14": "2 weeks"
+  },
+  "plugins": {
+    "title": "Plugins",
+    "admin_title": "Plugin access",
+    "description": "Let other programs use PinePods, each with its own token.",
+    "intro": "A plugin is a program outside PinePods, such as a bridge to your speakers. Give each one its own token. It can only do what you tick here, only for your account, and you can revoke it whenever you want.",
+    "none": "No plugins yet.",
+    "none_desc": "Find one that someone made, then create it here to get its token.",
+    "browse": "Browse plugins",
+    "browse_desc": "See which plugins there are, and how to set them up.",
+    "create": "Create plugin",
+    "name": "Name",
+    "name_placeholder": "Music Assistant",
+    "scopes": "What may it do?",
+    "scope_devices": "Add devices",
+    "scope_devices_desc": "Show its players in your device list, see what they play and take commands for them.",
+    "scope_playback": "Play episodes",
+    "scope_playback_desc": "Get links that play episodes from your podcasts.",
+    "scope_progress": "Save progress",
+    "scope_progress_desc": "Change how far you've listened, and mark episodes as played.",
+    "scope_queue": "See what's next",
+    "scope_queue_desc": "Read which episode comes next in your queue or a playlist.",
+    "scope_interface": "Show settings and actions",
+    "scope_interface_desc": "Have its settings on this page, and add its actions to episode and podcast menus in your apps.",
+    "refresh": "Refresh",
+    "settings": "Settings",
+    "connected": "Connected",
+    "not_connected": "Not connected",
+    "goes_to": "What you enter here goes to {name}, a program outside PinePods.",
+    "goes_later": "It isn't connected right now, so it gets your changes the next time it connects.",
+    "optional": "optional",
+    "choose": "Choose…",
+    "secret_set": "Set",
+    "secret_replace": "Replace",
+    "secret_clear": "Clear",
+    "secret_clearing": "Cleared when you save",
+    "secret_keep": "Keep the current one",
+    "save": "Save",
+    "save_first": "Save or undo your changes to use these.",
+    "settings_saved": "Settings saved",
+    "settings_not_saved": "The settings couldn't be saved.",
+    "settings_not_loaded": "The settings couldn't be loaded.",
+    "error_required": "This is needed.",
+    "error_invalid": "This isn't valid.",
+    "error_out_of_range": "This number is too low or too high.",
+    "error_between": "Enter a number from {min} to {max}.",
+    "error_too_long": "This is too long.",
+    "action_done": "Done",
+    "action_offline": "It isn't connected right now.",
+    "action_timeout": "It didn't answer in time.",
+    "action_refused": "It couldn't do that.",
+    "action_gone": "That isn't available any more.",
+    "action_too_many": "That's a lot at once. Try again in a moment.",
+    "action_failed": "That didn't work.",
+    "created_title": "Plugin created",
+    "token": "Token",
+    "token_once": "Copy this token into the plugin now. It won't be shown again. Anyone who has it can do what you ticked, so treat it like a password.",
+    "done": "Done",
+    "created": "Created {date}",
+    "last_seen": "Last used {date}",
+    "never_seen": "Never used",
+    "revoke": "Revoke",
+    "revoke_title": "Revoke plugin",
+    "revoke_confirm": "\"{name}\" is disconnected right away and its token stops working. This can't be undone.",
+    "enable": "Allow plugins",
+    "enable_desc": "Lets everyone on this server create tokens for programs that use PinePods for them. Turning it off disconnects every plugin; their tokens work again when you turn it back on.",
+    "everyones": "Everyone's plugins"
+  },
+  "settings_ui": {
+    "unsaved": "You have unsaved changes",
+    "discard": "Discard",
+    "saved": "Saved",
+    "save_failed": "Couldn't save the setting"
+  },
+  "users": {
+    "about": "Everyone with an account on this server.",
+    "add": "Add user",
+    "add_failed": "Couldn't add the user",
+    "added": "User added",
+    "admin": "Admin",
+    "admin_about": "Can change server settings and manage users.",
+    "delete_failed": "Couldn't delete the user",
+    "delete_message": "This deletes their account, subscriptions and listening history. It can't be undone.",
+    "delete_title": "Delete {name}?",
+    "deleted": "User deleted",
+    "edit_title": "Edit {name}",
+    "last_admin": "the server needs at least one admin",
+    "load_failed": "Couldn't load the users",
+    "none": "No users yet.",
+    "password_keep": "Leave blank to keep the current one.",
+    "save_failed": "Couldn't save the user",
+    "saved": "User saved",
+    "you": "You"
   }
 }

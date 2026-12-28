@@ -261,7 +261,9 @@ pub async fn call_set_fullname(
 ) -> Result<DetailResponse, Error> {
     let url = format!(
         "{}/api/data/set_fullname/{}?new_name={}",
-        server_name, user_id, new_name
+        server_name,
+        user_id,
+        js_sys::encode_uri_component(&new_name)
     );
     let response = Request::put(&url)
         .header("Api-Key", &api_key)
@@ -1901,7 +1903,7 @@ pub struct AddOIDCProviderRequest {
     pub admin_role: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone, PartialEq)]
 #[allow(dead_code)]
 pub struct OIDCProvider {
     pub provider_id: i32,
@@ -2960,7 +2962,7 @@ struct GetUnmatchedPodcastsRequest {
     user_id: i32,
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, Debug, Clone, PartialEq)]
 #[allow(dead_code)]
 pub struct UnmatchedPodcast {
     pub podcast_id: i32,
@@ -3746,7 +3748,7 @@ async fn sync_error(response: gloo_net::http::Response) -> Error {
     Error::msg(message)
 }
 
-async fn sync_send<T: serde::de::DeserializeOwned>(request: Result<Request, gloo_net::Error>) -> Result<T, Error> {
+pub(crate) async fn sync_send<T: serde::de::DeserializeOwned>(request: Result<Request, gloo_net::Error>) -> Result<T, Error> {
     let response = request?.send().await?;
     if response.ok() {
         Ok(response.json::<T>().await?)

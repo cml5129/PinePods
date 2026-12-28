@@ -111,14 +111,12 @@ pub struct PodcastFeedState {
 }
 
 /// Episode detail state kept separate from AppState so that episode page navigation
-/// and transcript modal interactions do not trigger re-renders across all ~50 AppState subscribers.
+/// does not trigger re-renders across all ~50 AppState subscribers.
 #[derive(Default, Deserialize, Clone, PartialEq, Store, Debug)]
 pub struct EpisodeDetailState {
     pub fetched_episode: Option<Episode>,
     pub shared_fetched_episode: Option<SharedEpisodeResponse>,
     pub person_episode: Option<bool>,
-    pub show_transcript_modal: Option<bool>,
-    pub current_transcripts: Option<Vec<Transcript>>,
 }
 
 /// Search-specific state kept separate from AppState so that search keystrokes
@@ -520,6 +518,21 @@ impl MediaElement {
 /// Waits before each attempt to continue after a playback error.
 const RECOVERY_DELAYS_MS: [u32; 4] = [1_000, 3_000, 8_000, 20_000];
 
+/// Show the episode as paused and say that it can't be played.
+fn give_up(element: &HtmlMediaElement, dispatch: &Dispatch<UIState>) {
+    crate::components::progress::play_failed();
+    let _ = element.pause();
+    let wanted = dispatch.get().audio_playing == Some(true);
+    dispatch.reduce_mut(|state| {
+        state.audio_playing = Some(false);
+        state.loading_episode_id = None;
+    });
+    if wanted {
+        let message = crate::components::i18n::current().t("audio.could_not_play");
+        Dispatch::<NotificationState>::global().reduce_mut(|state| state.error_message = Some(message));
+    }
+}
+
 /// Continue from the same place when the connection to the episode drops: browsers give up on
 /// the element at the first network error. After the last attempt it shows as paused, and play
 /// tries again.
@@ -543,13 +556,21 @@ fn recover_from_errors(element: &HtmlMediaElement, dispatch: Dispatch<UIState>) 
         let Some(element) = event.target().and_then(|t| t.dyn_into::<HtmlMediaElement>().ok()) else { return };
         let ours = |state: &UIState| state.media_element.as_ref().is_some_and(|m| m.as_media_element() == &element);
         let position = element.current_time();
-        // Released, or never started: nothing to go back to.
-        if !ours(&dispatch.get()) || position <= 0.0 || hls::owns(&element) {
+        // Released.
+        if !ours(&dispatch.get()) || hls::owns(&element) {
+            return;
+        }
+        // Nothing of it ever loaded, so there is no connection to win back.
+        if attempts.get() == 0 && element.ready_state() == 0 {
+            give_up(&element, &dispatch);
+            return;
+        }
+        if position <= 0.0 {
             return;
         }
         let Some(delay) = RECOVERY_DELAYS_MS.get(attempts.get()).copied() else {
             attempts.set(0);
-            dispatch.reduce_mut(|state| state.audio_playing = Some(false));
+            give_up(&element, &dispatch);
             return;
         };
         if dispatch.get().audio_playing != Some(true) {
@@ -628,6 +649,9 @@ pub struct UIState {
     pub episode_page_people: Option<Vec<CreditedPerson>>,
     pub episode_page_transcript: Option<Vec<Transcript>>,
     pub episode_page_chapters: Option<Vec<Chapter>>,
+    /// Where those are from, and whether their times may be off (see `Podcasting2Data`).
+    pub episode_page_chapters_from: Option<String>,
+    pub episode_page_chapters_approximate: bool,
     pub podcast_funding: Option<Vec<Funding>>,
     pub podcast_podroll: Option<Vec<PodrollItem>>,
     pub podcast_value4value: Option<Vec<Value>>,
@@ -764,6 +788,10 @@ impl UIState {
                 let _ = media.add_event_listener_with_callback("pause", pause_closure.as_ref().unchecked_ref());
                 pause_closure.forget();
 
+                let playing_closure = Closure::wrap(Box::new(crate::components::progress::play_started) as Box<dyn Fn()>);
+                let _ = media.add_event_listener_with_callback("playing", playing_closure.as_ref().unchecked_ref());
+                playing_closure.forget();
+
                 recover_from_errors(media.as_media_element(), dispatch.clone());
             }
         }
@@ -888,11 +916,12 @@ pub struct PodcastState {
     pub added_podcast_urls: HashSet<String>,
 }
 
-/// What the server has turned on: the search service (search, Discover) and PodPeopleDB.
+/// What the server has turned on: the search service (search, Discover), PodPeopleDB and plugins.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct ServerFeatures {
     pub search: bool,
     pub people: bool,
+    pub plugins: bool,
 }
 
 #[yew::hook]
@@ -901,8 +930,8 @@ pub fn use_server_features() -> ServerFeatures {
         state
             .server_details
             .as_ref()
-            .map(|d| (d.search_enabled, d.people_enabled))
-            .unwrap_or((true, true))
+            .map(|d| (d.search_enabled, d.people_enabled, d.plugins_enabled))
+            .unwrap_or((true, true, false))
     });
-    ServerFeatures { search: features.0, people: features.1 }
+    ServerFeatures { search: features.0, people: features.1, plugins: features.2 }
 }

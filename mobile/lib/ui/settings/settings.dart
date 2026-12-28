@@ -11,13 +11,15 @@ import 'package:pinepods_mobile/l10n/L.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/ui/settings/episode_refresh.dart';
 import 'package:pinepods_mobile/ui/settings/search_provider.dart';
+import 'package:pinepods_mobile/ui/settings/plugins.dart';
 import 'package:pinepods_mobile/ui/settings/queue_position_setting.dart';
 import 'package:pinepods_mobile/ui/settings/auto_queue_default_setting.dart';
+import 'package:pinepods_mobile/ui/settings/recap_setting.dart';
 import 'package:pinepods_mobile/ui/settings/sponsorblock_setting.dart';
 import 'package:pinepods_mobile/ui/settings/new_podcast_settings.dart';
 import 'package:pinepods_mobile/ui/settings/server_download_defaults.dart';
 import 'package:pinepods_mobile/ui/settings/settings_section_label.dart';
-import 'package:pinepods_mobile/ui/settings/bottom_bar_order.dart';
+import 'package:pinepods_mobile/ui/settings/navigation_settings.dart';
 import 'package:pinepods_mobile/ui/widgets/action_text.dart';
 import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/ui/settings/server_addresses_section.dart';
@@ -198,14 +200,14 @@ class _SettingsState extends State<Settings> {
               SettingsDividerLabel(label: L.of(context)!.settings_navigation),
               const Divider(),
               ListTile(
-                title: Text(L.of(context)!.reorganize_bottom_bar),
-                subtitle: Text(L.of(context)!.reorganize_bottom_bar_description),
+                title: Text(L.of(context)!.customize_navigation),
+                subtitle: Text(L.of(context)!.customize_navigation_description),
                 leading: const Icon(PhosphorIconsRegular.list),
                 onTap: () {
                   Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (context) => const BottomBarOrderWidget(),
+                      builder: (context) => const NavigationSettings(),
                     ),
                   );
                 },
@@ -271,6 +273,7 @@ class _SettingsState extends State<Settings> {
               const QueuePositionSetting(),
               const AutoQueueDefaultSetting(),
               const SponsorBlockSetting(),
+              const RecapSetting(),
               ListTile(
                 leading: const Icon(PhosphorIconsRegular.plusCircle),
                 title: Text(L.of(context)!.new_podcast_settings),
@@ -292,6 +295,7 @@ class _SettingsState extends State<Settings> {
                 ),
               ),
               const SearchProviderWidget(),
+              const PluginsSettingsEntry(),
               SettingsDividerLabel(label: L.of(context)!.download_management),
               const Divider(),
               MergeSemantics(

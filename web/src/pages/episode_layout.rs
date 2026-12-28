@@ -1,3 +1,5 @@
+use crate::components::plugin_ui::PluginMenuButton;
+use crate::requests::plugin_req::ActionTarget;
 use crate::components::app_drawer::App_drawer;
 use crate::components::audio_player_bar::AudioPlayerBar;
 use crate::components::click_events::create_on_title_click;
@@ -7,7 +9,9 @@ use crate::requests::notes_req::NoteTarget;
 use crate::components::context::{AppState, CollectionModalState, EpisodeNavigationState, EpisodeStatusState, NotificationState, PageLoadState, PodcastFeedState, SearchState, UIState};
 use crate::requests::episode::Episode;
 use crate::components::gen_components::{FallbackImage, Search_nav, UseScrollToTop};
+use crate::components::safehtml::RawHtml;
 use crate::components::gen_funcs::{
+    card_description,
     category_url,
     format_error_message, get_default_sort_direction, get_filter_preference, set_filter_preference,
 };
@@ -53,8 +57,6 @@ use crate::requests::setting_reqs::{
     call_get_podcast_cover_preference, call_set_global_podcast_cover_preference,
 };
 
-use htmlentity::entity::decode;
-use htmlentity::entity::ICodedDataTrait;
 use crate::components::i18n::use_translation;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -145,16 +147,6 @@ fn pause_icon() -> Html {
 #[derive(Properties, PartialEq)]
 pub struct Props {
     pub html: String,
-}
-
-#[allow(dead_code)]
-fn sanitize_html(html: &str) -> String {
-    let cleaned_html = ammonia::clean(html);
-    let decoded_data = decode(cleaned_html.as_bytes());
-    match decoded_data.to_string() {
-        Ok(decoded_html) => decoded_html,
-        Err(_) => String::from("Invalid HTML content"),
-    }
 }
 
 #[allow(dead_code)]
@@ -4913,7 +4905,7 @@ pub fn episode_layout() -> Html {
                                                 });
                                             })
                                         };
-                                        let sanitized_description = sanitize_html(&podcast_info.description);
+                                        let description = AttrValue::from(card_description(&podcast_info.description));
                                         let is_video_podcast = search_data.podcast_feed_results
                                             .as_ref()
                                             .map(|r| r.episodes.iter().any(|e| e.is_video))
@@ -4993,6 +4985,9 @@ pub fn episode_layout() -> Html {
                                                                 <button onclick={toggle_settings} title="Podcast settings" class="ep-mobile-action-btn">
                                                                     { setting_content }
                                                                 </button>
+                                                                if *podcast_id > 0 {
+                                                                    <PluginMenuButton target={ActionTarget::Podcast { podcast_id: *podcast_id }} class="ep-mobile-action-btn" />
+                                                                }
                                                                 </>
                                                             }
                                                         } else { html! {} }}
@@ -5025,7 +5020,7 @@ pub fn episode_layout() -> Html {
                                                     // ── Description (collapsed) ──
                                                     <div class="ep-mobile-desc-section">
                                                         <div class="item-header-description desc-collapsed" id={desc_id.clone()} onclick={toggle_description.clone()}>
-                                                            { sanitized_description }
+                                                            <RawHtml html={description.to_string()} />
                                                             <button class="toggle-desc-btn" onclick={toggle_description}>{ "" }</button>
                                                         </div>
                                                     </div>
@@ -5168,6 +5163,9 @@ pub fn episode_layout() -> Html {
                                                                             </button>
                                                                         }
                                                                     } else { html! {} } }
+                                                                    if subscribed && *podcast_id > 0 {
+                                                                        <PluginMenuButton target={ActionTarget::Podcast { podcast_id: *podcast_id }} class="pd-icon-btn" />
+                                                                    }
                                                                     { if let Some(funding_list) = &state.podcast_funding {
                                                                         if !funding_list.is_empty() {
                                                                             let funding_list_clone = funding_list.clone();
@@ -5196,7 +5194,7 @@ pub fn episode_layout() -> Html {
                                                         </div>
 
                                                         <div class="item-header-description desc-collapsed pd-banner-desc" id={desc_id.clone()} onclick={toggle_description.clone()}>
-                                                            { sanitized_description }
+                                                            <RawHtml html={description.to_string()} />
                                                             <button class="toggle-desc-btn" onclick={toggle_description}>{ "" }</button>
                                                         </div>
 
