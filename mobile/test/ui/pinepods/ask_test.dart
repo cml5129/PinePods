@@ -8,9 +8,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/l10n/app_localizations.dart';
 import 'package:pinepods_mobile/services/ask/ask_service.dart';
+import 'package:pinepods_mobile/services/ask/recap_service.dart';
 import 'package:pinepods_mobile/ui/pinepods/ask.dart';
+import 'package:pinepods_mobile/ui/settings/recap_setting.dart';
 import 'package:pinepods_mobile/ui/widgets/transcript_hit_card.dart';
 
 final _ask = AskService.instance;
@@ -61,6 +64,10 @@ class _Server {
   Object aiStatus = _on;
   Object? thread;
   Object summary = {'status': 'none'};
+  Object chapters = {'status': 'none'};
+  Map<String, Object?> recapOffer = {'offer': true, 'mode': 'ask', 'days': 4};
+  Map<String, Object?> recap = {'status': 'running', 'stage': 'reading'};
+  Map<String, Object?> recapSettings = {'mode': 'ask', 'after_days': 3};
   Map<String, Object?> answer = _answered('');
   final seen = <http.Request>[];
 
@@ -76,6 +83,13 @@ class _Server {
     if (path.endsWith('/ask/11')) return ok(answer);
     if (path.endsWith('/ask/threads')) return ok({'threads': [if (thread != null) thread]});
     if (path.endsWith('/ask/summary')) return ok(summary);
+    if (path.endsWith('/ask/chapters')) return ok(chapters);
+    if (path.endsWith('/ask/recap_offer')) return ok(recapOffer);
+    if (path.endsWith('/ask/recap')) return ok(recap);
+    if (path.endsWith('/ask/recap_settings')) {
+      if (r.method == 'POST') recapSettings = {...recapSettings, ...jsonDecode(r.body) as Map<String, Object?>};
+      return ok(recapSettings);
+    }
     if (path.endsWith('/ask/catch_up')) {
       return ok({
         'episodes': [
@@ -94,6 +108,7 @@ void main() {
   setUp(() {
     server = _Server();
     _ask.feature.value = const AskFeature();
+    RecapService.instance.dismiss();
   });
 
   void testAsk(String name, Future<void> Function(WidgetTester tester) body) => testWidgets(
@@ -120,8 +135,11 @@ void main() {
     child: Column(children: [
       const AskSearchEntry(query: 'bread'),
       EpisodeSummarySection(episodeId: 7, title: 'Bread at home', onPlayFrom: (_) {}),
+      EpisodeChaptersSection(episodeId: 7, onPlayFrom: (_) {}, onMade: () {}),
       const PodcastAskActions(podcastId: 3, title: 'Kitchen Talk'),
       const AskRemoteNotice(),
+      const RecapCard(),
+      const RecapSetting(),
     ]),
   );
 
@@ -224,6 +242,39 @@ void main() {
     expect(played, [83.0]);
   });
 
+  testAsk('chapters are made on request, played from, and handed to the player once', (tester) async {
+    final played = <double>[];
+    var made = 0;
+    await show(tester, EpisodeChaptersSection(episodeId: 7, onPlayFrom: played.add, onMade: () => made++));
+    server.chapters = {'status': 'running', 'progress': 0.5, 'stage': 'reading'};
+    await tester.tap(find.text('Make chapters'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Make chapters'), findsNothing);
+    expect(jsonDecode(server.asked.last.body), {'episode_id': 7, 'again': false});
+    server.chapters = {
+      'status': 'ready',
+      'chapters': [
+        {'startTime': 0, 'title': 'Hello'},
+        {'startTime': 200, 'title': 'Bread'},
+      ],
+    };
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(made, 1);
+    await tester.tap(find.byType(MomentButton).last);
+    expect(played, [200.0]);
+    await tester.tap(find.text('Make them again'));
+    await tester.pump();
+    expect(jsonDecode(server.asked.last.body), {'episode_id': 7, 'again': true});
+  });
+
+  testAsk('an episode with chapters of its own is offered none', (tester) async {
+    server.chapters = {'status': 'none', 'has_own': true};
+    await show(tester, EpisodeChaptersSection(episodeId: 7, onPlayFrom: (_) {}, onMade: () {}));
+    expect(find.byType(Text), findsNothing);
+  });
+
   Future<void> openPage(WidgetTester tester) async {
     await show(tester, Builder(builder: (c) => TextButton(onPressed: () => openAskPage(c), child: const Text('open'))));
     await tester.tap(find.text('open'));
@@ -259,6 +310,43 @@ void main() {
     await ask(tester, 'And where?');
     final last = server.seen.lastWhere((r) => r.method == 'POST');
     expect(jsonDecode(last.body)['thread_id'], 5);
+  });
+
+  testAsk('what was said can be noted, and the podcast opened', (tester) async {
+    server.answer = _answered('', claims: [
+      {
+        'text': 'The host does.',
+        'sources': [1]
+      },
+    ]);
+    await openPage(tester);
+    await ask(tester, 'Who feeds a starter?');
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(InkWell, 'Kitchen Talk'), findsWidgets);
+    expect(find.byTooltip('Make clip'), findsNothing, reason: 'the server has not said it can');
+    await tester.tap(find.byTooltip('Add note'));
+    await tester.pumpAndSettle();
+    expect(find.text('New highlight'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '1:23'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '1:28'), findsOneWidget);
+  });
+
+  test('a moment knows its end, and the note or clip already made of it', () {
+    AskSource source(Object? start, [Object? end]) =>
+        AskSource.fromJson({'episode_id': 7, 'start': start, 'end': end, 'text': 'Feed it twice a day.'});
+    ListeningNote note({double? start, double? end, String text = '', String? title}) => ListeningNote(
+        clientId: 'a', item: NoteItem.episode, episodeId: 7, start: start, end: end, text: text, title: title);
+    expect(source(83.0, 95.5).stretch, (83.0, 95.5));
+    expect(source(83.0).stretch, (83.0, 88.0), reason: 'older answers have no end');
+    expect(source(null).stretch, isNull);
+
+    final said = source(83.0, 95.0);
+    expect(said.keptIn([note(start: 84, end: 90)], clip: false), isNotNull);
+    expect(said.keptIn([note(start: 84, end: 90)], clip: true), isNull);
+    expect(said.keptIn([note(start: 84, end: 90, title: '')], clip: true), isNotNull);
+    expect(said.keptIn([note(start: 70, end: 83), note(start: 95, end: 99), note()], clip: false), isNull);
+    expect(source(null).keptIn([note(text: '“Feed it twice a day.” Yes!')], clip: false), isNotNull);
   });
 
   testAsk('matches show while the answer is written, then a draft', (tester) async {
@@ -367,5 +455,85 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('How to bake bread.'), findsOneWidget);
     expect(find.text('Summarise 1 episode'), findsNothing);
+  });
+
+  Iterable<http.Request> madeRecaps() => server.seen.where((r) => r.url.path.endsWith('/ask/recap'));
+  const recapDone = {
+    'status': 'ready',
+    'earlier': 'It was about bread.',
+    'recent': 'They compared ovens.',
+    'moments': [
+      {'text': 'Rye takes longer', 'start': 700.0}
+    ],
+  };
+
+  testAsk('a recap is made only when asked for', (tester) async {
+    server.aiStatus = {..._on, 'ask_remote': true};
+    await show(tester, const RecapCard());
+    expect(find.byType(Text), findsNothing);
+
+    await RecapService.instance.resumed(7, 754.6);
+    await tester.pump();
+    expect(server.seen.last.url.query, 'episode_id=7&position=754');
+    expect(find.textContaining('4 days ago'), findsOneWidget);
+    expect(find.textContaining('external AI service'), findsOneWidget);
+    expect(madeRecaps(), isEmpty);
+
+    await tester.tap(find.text('Recap'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('Reading what was said'), findsOneWidget);
+    server.recap = recapDone;
+    await tester.pump(RecapService.pollEvery);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.textContaining('They compared ovens.'), findsOneWidget);
+    expect(find.text('Rye takes longer'), findsOneWidget);
+    expect(find.textContaining('12:34'), findsNWidgets(2));
+
+    await tester.tap(find.text("Don't offer recaps"));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.textContaining('They compared ovens.'), findsNothing);
+    expect(server.recapSettings['mode'], 'off');
+  });
+
+  testAsk('a recap can come by itself, and stays away once dismissed', (tester) async {
+    server.recapOffer = {'offer': true, 'mode': 'auto', 'days': 1};
+    await show(tester, const RecapCard());
+    await RecapService.instance.resumed(7, 754);
+    await tester.pump();
+    expect(find.text('Reading what was said'), findsOneWidget);
+    await tester.tap(find.byTooltip('Dismiss'));
+    server.recap = recapDone;
+    final before = server.seen.length;
+    await tester.pump(RecapService.pollEvery * 2);
+    expect(find.byType(Text), findsNothing);
+    expect(server.seen, hasLength(before), reason: 'nobody is waiting for it');
+  });
+
+  testAsk('no recap is offered when the server says so', (tester) async {
+    server.recapOffer = {'offer': false, 'mode': 'ask', 'days': 0};
+    await show(tester, const RecapCard());
+    await RecapService.instance.resumed(7, 754);
+    await tester.pump();
+    expect(find.byType(Text), findsNothing);
+  });
+
+  testAsk('when recaps are offered can be chosen', (tester) async {
+    server.aiStatus = {..._on, 'ask_remote': true};
+    await show(tester, const SingleChildScrollView(child: RecapSetting()));
+    await tester.pump();
+    expect(find.textContaining('external AI service'), findsOneWidget);
+    await tester.tap(find.text('3 days'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1 week').last);
+    await tester.pumpAndSettle();
+    expect(server.recapSettings, {'mode': 'ask', 'after_days': 7});
+    await tester.tap(find.text('Ask me'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Off').last);
+    await tester.pumpAndSettle();
+    expect(server.recapSettings['mode'], 'off');
+    expect(find.text('Offer a recap after'), findsNothing);
   });
 }

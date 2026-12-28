@@ -11,12 +11,15 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 use yewdux::prelude::*;
 
-use crate::components::context::AppState;
+use crate::components::context::{AppState, NotificationState, UIState};
 use crate::components::app_drawer::App_drawer;
-use crate::components::ask::{AskSearchEntry, AskState, AskWatcher, EpisodeSummary, PodcastAsk};
+use crate::components::ask::{AskSearchEntry, AskState, AskWatcher, EpisodeChapters, EpisodeSummary, PodcastAsk};
+use crate::components::audio::AudioPlayerProps;
 use crate::components::clips::ClipOverlays;
+use crate::components::nav_pages::{NavState, TopbarShortcut};
 use crate::components::listening_notes::{open_new, NoteEditorOverlay};
 use crate::requests::notes_req::NoteTarget;
+use crate::components::recap::{self, RecapCard, RecapSettings, RecapState};
 use crate::components::setting_components::sponsorblock_settings::SponsorBlockSettings;
 use crate::components::triage::{set_hidden, CompleteEpisodesModal, HiddenState};
 use crate::components::setting_components::shared_links::SharedLinks;
@@ -39,7 +42,9 @@ use crate::pages::saved::Saved;
 use crate::pages::search_new::SearchNew;
 use crate::pages::settings::Settings;
 use crate::components::setting_components::keep_latest_settings::KeepLatestDownloads;
+use crate::components::setting_components::navigation_settings::NavigationSettings;
 use crate::components::setting_components::new_podcast_settings::NewPodcastSettings;
+use crate::components::setting_components::plugins::{PluginAdminSection, PluginsSection};
 use crate::pages::user_stats::UserStats;
 use crate::requests::login_requests::{GetUserDetails, LoginServerRequest};
 
@@ -57,12 +62,16 @@ enum Page {
     Home,
     KeepLatest,
     Login,
+    Navigation,
     NewPodcasts,
     NotFound,
     Notes,
     Playlists,
+    PluginAdmin,
+    Plugins,
     Podcasts,
     Queue,
+    Recap,
     Saved,
     Search,
     Settings,
@@ -80,34 +89,39 @@ struct HarnessProps {
 #[function_component(Harness)]
 fn harness(props: &HarnessProps) -> Html {
     let page = match props.page {
-        Page::Ask => html! { <><AskWatcher /><Ask /></> },
+        Page::Ask => html! { <><AskWatcher /><Ask /><NoteEditorOverlay /><ClipOverlays /></> },
         Page::AskEntries => html! {
             <>
                 <AskWatcher />
                 <App_drawer />
                 <AskSearchEntry query="who bakes?" />
                 <EpisodeSummary episode_id={11} on_seek={Callback::noop()} />
+                <EpisodeChapters episode_id={11} />
                 <PodcastAsk podcast_id={3} />
             </>
         },
         Page::Discover => html! { <Discover /> },
         Page::Downloads => html! { <Downloads /> },
-        Page::Episode => html! { <Episode /> },
+        Page::Episode => html! { <><AskWatcher /><Episode /></> },
         Page::Feed => html! { <Feed /> },
         Page::History => html! { <PodHistory /> },
         Page::Home => html! { <Home /> },
         Page::KeepLatest => html! { <KeepLatestDownloads podcast_id={Some(3)} /> },
         Page::Login => html! { <Login /> },
+        Page::Navigation => html! { <><App_drawer /><TopbarShortcut /><NavigationSettings /></> },
         Page::Notes => html! { <><Notes /><NoteEditorOverlay /><ClipOverlays /></> },
         Page::NewPodcasts => html! { <NewPodcastSettings /> },
         Page::NotFound => html! { <NotFound /> },
         Page::Playlists => html! { <Playlists /> },
+        Page::PluginAdmin => html! { <PluginAdminSection /> },
+        Page::Plugins => html! { <PluginsSection /> },
         Page::Podcasts => html! { <Podcasts /> },
         Page::Queue => html! { <Queue /> },
         Page::Saved => html! { <Saved /> },
         Page::Search => html! { <SearchNew /> },
         Page::Settings => html! { <Settings /> },
         Page::SponsorBlock => html! { <SponsorBlockSettings /> },
+        Page::Recap => html! { <><AskWatcher /><RecapCard /><RecapSettings /></> },
         Page::SettingsCards => html! {
             <>
                 <StartPageOptions />
@@ -127,17 +141,26 @@ fn harness(props: &HarnessProps) -> Html {
     }
 }
 
-/// Answer `fetch` from `routes` (pathname to JSON); anything else is a 404.
+#[path = "plugins.rs"]
+mod plugins;
+
+/// Answer `fetch` from `routes` (pathname to JSON); anything else is a 404. "PUT /path" answers
+/// one method only, and `__status` in an answer is its status.
 fn answer_api_with(routes: Value) {
     let script = format!(
         r#"window.__api = {routes};
            window.__apiCalls = [];
+           window.__apiSent = [];
            window.fetch = async (input, init) => {{
              const url = new URL(typeof input === 'string' ? input : input.url, location.href);
              window.__apiCalls.push(url.href);
-             const known = Object.prototype.hasOwnProperty.call(window.__api, url.pathname);
-             return new Response(JSON.stringify(known ? window.__api[url.pathname] : {{}}),
-               {{ status: known ? 200 : 404, headers: {{ 'Content-Type': 'application/json' }} }});
+             const method = (init && init.method) || input.method || 'GET';
+             const body = input.clone ? await input.clone().text() : (init && init.body);
+             window.__apiSent.push({{ method, path: url.pathname, body: body || null }});
+             const key = [method + ' ' + url.pathname, url.pathname].find(k => Object.prototype.hasOwnProperty.call(window.__api, k));
+             const answer = key ? window.__api[key] : {{}};
+             return new Response(JSON.stringify(answer),
+               {{ status: answer?.__status ?? (key ? 200 : 404), headers: {{ 'Content-Type': 'application/json' }} }});
            }};"#
     );
     js_sys::eval(&script).expect("install fetch stand-in");
@@ -253,7 +276,7 @@ async fn the_downloads_page_has_an_empty_state() {
 
 #[wasm_bindgen_test]
 async fn the_queue_page_has_an_empty_state() {
-    shows_when_signed_in(Page::Queue, json!({}), &["No Queued Episodes Found"]).await;
+    shows_when_signed_in(Page::Queue, json!({ "/api/data/get_queued_episodes": { "data": [] } }), &["No Queued Episodes Found"]).await;
 }
 
 #[wasm_bindgen_test]
@@ -459,6 +482,102 @@ async fn an_older_server_shows_no_sponsorblock_setting() {
     close(root, app);
     sign_out();
     assert_eq!(shown.trim(), "");
+}
+
+// Plugins.
+
+fn plugins_are(on: bool) {
+    let details = serde_json::from_value(json!({ "plugins_enabled": on })).unwrap();
+    Dispatch::<AppState>::global().reduce_mut(|state| state.server_details = Some(details));
+}
+
+fn api_calls(part: &str) -> usize {
+    js_sys::eval(&format!("window.__apiCalls.filter(u => u.includes('{part}')).length")).unwrap().as_f64().unwrap() as usize
+}
+
+#[wasm_bindgen_test]
+async fn settings_say_nothing_of_plugins_while_they_are_off() {
+    let api = || json!({ "/api/data/user_admin_check/2": { "is_admin": false }, "/api/data/plugins": { "plugins": [], "limit": 20 } });
+    answer_api_with(api());
+    sign_in();
+    plugins_are(false);
+    let (root, app) = render(Page::Settings).await;
+    let shown = text_once_shown(&root, &["Account"]).await;
+    let calls = api_calls("plugins");
+    close(root, app);
+    assert_shows(&shown, "Account");
+    assert!(!shown.contains("Plugin"), "{shown}");
+    assert_eq!(calls, 0);
+
+    answer_api_with(api());
+    plugins_are(true);
+    let (root, app) = render(Page::Settings).await;
+    let shown = text_once_shown(&root, &["Plugins"]).await;
+    let calls = api_calls("plugins");
+    close(root, app);
+    sign_out();
+    Dispatch::<AppState>::global().reduce_mut(|state| state.server_details = None);
+    assert_shows(&shown, "Plugins");
+    assert!(!shown.contains("Plugin access"), "{shown}");
+    assert_eq!(calls, 0, "nothing is asked before the page is opened");
+}
+
+#[wasm_bindgen_test]
+async fn a_new_plugins_token_is_shown_once() {
+    let plugin = json!({ "id": 4, "name": "Kitchen bridge", "scopes": ["queue"], "created": "2026-03-01T10:00:00.5Z",
+        "last_seen": null, "user_id": 2, "username": "listener" });
+    let token = "ppl_0123";
+    answer_api_with(json!({ "/api/data/plugins": { "plugins": [plugin], "limit": 20, "plugin": plugin, "token": token } }));
+    sign_in();
+    let (root, app) = render(Page::Plugins).await;
+    let body: web_sys::Element = web_sys::window().unwrap().document().unwrap().body().unwrap().into();
+    let shown = text_once_shown(&body, &["Kitchen bridge", "See what's next", "Never used"]).await;
+    assert_shows(&shown, "Never used");
+    assert!(!shown.contains(token));
+
+    button("Create plugin").click();
+    TimeoutFuture::new(100).await;
+    let send = body.query_selector(".pm-btn--primary").unwrap().unwrap().unchecked_into::<web_sys::HtmlElement>();
+    assert!(send.has_attribute("disabled"), "it needs a name and a scope");
+    let input = body.query_selector("#plugin-create .pm-input").unwrap().unwrap().unchecked_into::<web_sys::HtmlInputElement>();
+    input.set_value("Kitchen bridge");
+    let options = web_sys::InputEventInit::new();
+    options.set_bubbles(true);
+    input.dispatch_event(&web_sys::InputEvent::new_with_event_init_dict("input", &options).unwrap()).unwrap();
+    let boxes = switches(&body.query_selector("#plugin-create").unwrap().unwrap());
+    assert_eq!(boxes.len(), 5);
+    boxes[3].click();
+    TimeoutFuture::new(100).await;
+    assert!(!send.has_attribute("disabled"));
+    send.click();
+    let shown = text_once_shown(&body, &[token]).await;
+    assert_shows(&shown, token);
+    assert_shows(&shown, "It won't be shown again");
+    button("Done").click();
+    TimeoutFuture::new(100).await;
+    let after = text(&body);
+    close(root, app);
+    sign_out();
+    assert!(!after.contains(token), "{after}");
+}
+
+#[wasm_bindgen_test]
+async fn admins_see_whose_plugins_there_are() {
+    answer_api_with(json!({ "/api/data/plugins/admin": { "enabled": true, "plugins": [
+        { "id": 4, "name": "Kitchen bridge", "scopes": ["devices", "queue"], "created": "2026-03-01T10:00:00Z",
+          "last_seen": "2026-03-02T10:00:00Z", "user_id": 3, "username": "someone-else" }
+    ] } }));
+    sign_in();
+    let (root, app) = render(Page::PluginAdmin).await;
+    let expected = ["Allow plugins", "Kitchen bridge", "someone-else", "Add devices · See what's next", "Last used"];
+    let shown = text_once_shown(&root, &expected).await;
+    let on = switches(&root)[0].checked();
+    close(root, app);
+    sign_out();
+    for e in expected {
+        assert_shows(&shown, e);
+    }
+    assert!(on);
 }
 
 // Data from the server reaches the screen.
@@ -791,6 +910,66 @@ fn opml_files_list_their_podcasts() {
     );
 }
 
+#[function_component(ImportHarness)]
+fn import_harness() -> Html {
+    use crate::components::setting_components::import_options::ImportOptions;
+    html! { <TranslationProvider><ImportOptions /></TranslationProvider> }
+}
+
+/// Clicking a label makes the browser click its checkbox too, and the app re-renders between
+/// the two. A scripted `click()` leaves no room for that render, so send them one at a time.
+async fn click_label(label: &web_sys::Element) {
+    // A plain `Event` reaches click handlers without activating the label.
+    let init = web_sys::EventInit::new();
+    init.set_bubbles(true);
+    let event = web_sys::Event::new_with_event_init_dict("click", &init).unwrap();
+    label.dispatch_event(&event).unwrap();
+    TimeoutFuture::new(50).await;
+    label
+        .query_selector("input")
+        .unwrap()
+        .unwrap()
+        .dyn_into::<web_sys::HtmlInputElement>()
+        .unwrap()
+        .click();
+    TimeoutFuture::new(50).await;
+}
+
+#[wasm_bindgen_test]
+async fn podcasts_in_an_opml_file_can_be_deselected_and_reselected() {
+    let document = web_sys::window().unwrap().document().unwrap();
+    let root = document.create_element("div").unwrap();
+    document.body().unwrap().append_child(&root).unwrap();
+    Dispatch::<crate::desktop::DesktopState>::global().reduce_mut(|s| {
+        s.opml = Some(
+            r#"<?xml version="1.0"?><opml version="2.0"><body>
+               <outline title="First" xmlUrl="https://a.test/feed"/>
+               <outline title="Second" xmlUrl="https://b.test/feed"/>
+               </body></opml>"#
+                .to_string(),
+        )
+    });
+    let app = yew::Renderer::<ImportHarness>::with_root(root.clone()).render();
+    TimeoutFuture::new(300).await;
+
+    let selected = || {
+        let boxes = root.query_selector_all(".import-list input").unwrap();
+        (0..boxes.length())
+            .map(|i| boxes.get(i).unwrap().unchecked_into::<web_sys::HtmlInputElement>().checked())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(), [true, true]);
+
+    let first = root.query_selector(".import-list label").unwrap().unwrap();
+    click_label(&first).await;
+    assert_eq!(selected(), [false, true]);
+    click_label(&first).await;
+    assert_eq!(selected(), [true, true]);
+
+    app.destroy();
+    root.remove();
+}
+
 /// The mini player window mounts its own root (no app shell around it), so it must bring its
 /// own translations.
 #[wasm_bindgen_test]
@@ -1078,11 +1257,227 @@ async fn an_uploaded_transcript_shows_as_text_and_can_be_replaced() {
     let root = document.create_element("div").unwrap();
     document.body().unwrap().append_child(&root).unwrap();
     let app = yew::Renderer::<Tab>::with_root(root.clone()).render();
-    let shown = text_once_shown(&root, &["onerror", "Replace uploaded transcript"]).await;
+    let shown = text_once_shown(&root, &["onerror"]).await;
     assert_shows(&shown, "<img src=x onerror=\"window.__pwned = true\"> <b>there</b>");
+    root.query_selector(".tt-more-btn").unwrap().unwrap().dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    let shown = text_once_shown(&root, &["Replace uploaded transcript"]).await;
     assert_shows(&shown, "Replace uploaded transcript");
     assert_shows(&shown, "Remove uploaded transcript");
     assert!(root.query_selector("img").unwrap().is_none(), "{}", root.inner_html());
+    app.destroy();
+    root.remove();
+    sign_out();
+}
+
+/// A job's state shows while it runs, and what it made shows when it ends, without a reload. The
+/// server's last update leaves out which episode it was about.
+#[wasm_bindgen_test]
+async fn a_finished_transcription_shows_by_itself() {
+    use crate::components::notification_center::TaskProgress;
+    use crate::pages::episode::TranscriptTab;
+    use crate::requests::task_reqs::upsert_task;
+
+    #[function_component(Tab)]
+    fn tab() -> Html {
+        html! {
+            <TranslationProvider>
+                <BrowserRouter>
+                    <TranscriptTab episode_id=7 feed_transcripts={vec![]} server_name={SERVER} api_key="test-key"
+                        ai_available=true ads_available=true can_upload=true />
+                </BrowserRouter>
+            </TranslationProvider>
+        }
+    }
+    let update = |id: &str, kind: &str, status: &str, progress: f64, item: Option<&str>, message: &str| {
+        let task: TaskProgress = serde_json::from_value(json!({
+            "task_id": id, "user_id": 2, "item_id": item, "type": kind, "progress": progress, "status": status,
+            "started_at": "2026-12-26T10:00:00Z", "completed_at": null, "details": { "status_text": message },
+            "detail": (status == "FAILED").then_some(message),
+        }))
+        .unwrap();
+        Dispatch::<NotificationState>::global().reduce_mut(|s| {
+            let mut tasks = s.active_tasks.clone().unwrap_or_default();
+            upsert_task(&mut tasks, task);
+            s.active_tasks = Some(tasks);
+        });
+    };
+
+    answer_api_with(json!({
+        "/api/data/episode_transcript": { "transcript": null, "uploaded": null },
+        "/api/data/transcribe_episode": { "task_id": "t1" },
+    }));
+    sign_in();
+    let document = web_sys::window().unwrap().document().unwrap();
+    let root = document.create_element("div").unwrap();
+    document.body().unwrap().append_child(&root).unwrap();
+    let app = yew::Renderer::<Tab>::with_root(root.clone()).render();
+    let shown = text_once_shown(&root, &["no transcript yet", "Upload a transcript", "Detect ads with AI"]).await;
+    assert_shows(&shown, "This episode has no transcript yet.");
+
+    root.query_selector(".tt-primary").unwrap().unwrap().dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    assert_shows(&text_once_shown(&root, &["Transcribing…"]).await, "Transcribing…");
+    update("t1", "transcribe_episode", "DOWNLOADING", 42.0, Some("7"), "Transcribing…");
+    assert_shows(&text_once_shown(&root, &["42%"]).await, "42%");
+
+    answer_api_with(json!({
+        "/api/data/episode_transcript": {
+            "transcript": { "source": "generated", "status": "complete", "full_text": "Hello again", "segments": "[]" },
+            "uploaded": null,
+        },
+        "/api/data/fetch_transcript": { "success": true, "content": "Hello again", "content_type": "text/plain" },
+        "/api/data/episode_skip_segments": { "segments": [], "ad_audio": null },
+        "/api/data/detect_ads": { "task_id": "t2" },
+    }));
+    update("t1", "transcribe_episode", "SUCCESS", 100.0, None, "Completed");
+    let shown = text_once_shown(&root, &["Hello again"]).await;
+    assert_shows(&shown, "Hello again");
+    assert!(!shown.contains("Transcribing…"), "{shown}");
+
+    // Looking for ads: failed with its reason, then done with nothing found.
+    let detect = || {
+        let buttons = root.query_selector_all(".tt-actions > button").unwrap();
+        (0..buttons.length())
+            .map(|i| buttons.item(i).unwrap().dyn_into::<web_sys::HtmlElement>().unwrap())
+            .find(|b| b.inner_text().contains("Detect ads"))
+            .unwrap()
+            .click()
+    };
+    detect();
+    update("t2", "detect_ads", "DOWNLOADING", 1.0, Some("7"), "Detecting ads…");
+    assert_shows(&text_once_shown(&root, &["Looking for ads…"]).await, "Looking for ads…");
+    update("t2", "detect_ads", "FAILED", 1.0, None, "The model ran out of memory");
+    let shown = text_once_shown(&root, &["The model ran out of memory", "Try again"]).await;
+    assert_shows(&shown, "The model ran out of memory");
+    detect();
+    update("t3", "detect_ads", "DOWNLOADING", 50.0, Some("7"), "Detecting ads…");
+    Dispatch::<NotificationState>::global().reduce_mut(|s| {
+        s.active_tasks.as_mut().unwrap().retain(|t| t.task_id != "t2");
+    });
+    assert_shows(&text_once_shown(&root, &["50%"]).await, "50%");
+    update("t3", "detect_ads", "SUCCESS", 100.0, None, "Completed");
+    assert_shows(&text_once_shown(&root, &["No ads found"]).await, "No ads found in this episode.");
+
+    // One that ended while the connection was down is just gone from the list.
+    update("t4", "detect_ads", "DOWNLOADING", 60.0, Some("7"), "Detecting ads…");
+    assert_shows(&text_once_shown(&root, &["60%"]).await, "60%");
+    answer_api_with(json!({
+        "/api/data/episode_skip_segments": {
+            "segments": [{ "kind": "ad", "start_time": 5.0, "end_time": 9.0, "source": "ai" }], "ad_audio": null,
+        },
+    }));
+    Dispatch::<NotificationState>::global().reduce_mut(|s| s.active_tasks = Some(vec![]));
+    assert_shows(&text_once_shown(&root, &["Detected ads"]).await, "Detected ads");
+
+    // Without live updates the server's list says how it ended.
+    answer_api_with(json!({ "/api/data/detect_ads": { "task_id": "t5" } }));
+    detect();
+    assert_shows(&text_once_shown(&root, &["Looking for ads…"]).await, "Looking for ads…");
+    answer_api_with(json!({
+        "/api/tasks/user/2": [{
+            "id": "t5", "user_id": 2, "item_id": 7, "task_type": "detect_ads", "progress": 0.0, "status": "FAILED",
+            "message": null, "created_at": "2026-12-26T11:00:00Z", "updated_at": "2026-12-26T11:00:01Z", "result": null,
+            "detail": "No space left",
+        }],
+    }));
+    TimeoutFuture::new(6_000).await;
+    assert_shows(&text_once_shown(&root, &["No space left"]).await, "No space left");
+
+    app.destroy();
+    root.remove();
+    Dispatch::<NotificationState>::global().reduce_mut(|s| s.active_tasks = None);
+    sign_out();
+}
+
+#[wasm_bindgen_test]
+async fn a_video_lists_ads_from_ai_and_sponsorblock() {
+    use crate::components::notification_center::TaskProgress;
+    use crate::pages::episode::TranscriptTab;
+
+    #[function_component(Tab)]
+    fn tab() -> Html {
+        html! {
+            <TranslationProvider>
+                <BrowserRouter>
+                    <TranscriptTab episode_id=7 is_youtube=true feed_transcripts={vec![]} server_name={SERVER} api_key="test-key"
+                        ai_available=true ads_available=true />
+                </BrowserRouter>
+            </TranslationProvider>
+        }
+    }
+    answer_api_with(json!({
+        "/api/data/episode_transcript": { "transcript": null, "uploaded": null, "is_youtube": true },
+        "/api/data/episode_skip_segments": { "is_youtube": true, "ad_audio": null, "segments": [
+            { "segment_id": 1, "kind": "ad", "start_time": 5.0, "end_time": 9.0, "source": "auto-ad", "status": "active" },
+            { "segment_id": 2, "kind": "ad", "start_time": 60.0, "end_time": 75.0, "source": "sponsorblock", "status": "active", "category": "sponsor" },
+        ] },
+        "/api/data/detect_ads": { "task_id": "v1" },
+    }));
+    sign_in();
+    // Something running for the episode with the same number.
+    let other: TaskProgress = serde_json::from_value(json!({
+        "task_id": "e1", "user_id": 2, "item_id": "7", "type": "transcribe_episode", "progress": 33.0, "status": "DOWNLOADING",
+        "started_at": "2026-12-26T10:00:00Z", "completed_at": null, "details": null,
+    }))
+    .unwrap();
+    Dispatch::<NotificationState>::global().reduce_mut(|s| s.active_tasks = Some(vec![other]));
+    let document = web_sys::window().unwrap().document().unwrap();
+    let root = document.create_element("div").unwrap();
+    document.body().unwrap().append_child(&root).unwrap();
+    let app = yew::Renderer::<Tab>::with_root(root.clone()).render();
+    let shown = text_once_shown(&root, &["Detected ads", "no transcript yet"]).await;
+    assert!(!shown.contains("33%"), "{shown}");
+    assert_eq!(root.query_selector_all(".ep-ad-review-row").unwrap().length(), 2);
+    assert_eq!(root.query_selector_all(".ep-ad-btn").unwrap().length(), 2, "only AI's is reviewed");
+    assert_eq!(root.query_selector(".ep-ad-source").unwrap().unwrap().text_content().unwrap(), "SponsorBlock");
+
+    // Every copy of a video is the same, so nothing is asked about downloading it.
+    let buttons = root.query_selector_all(".tt-actions > button").unwrap();
+    (0..buttons.length())
+        .map(|i| buttons.item(i).unwrap().dyn_into::<web_sys::HtmlElement>().unwrap())
+        .find(|b| b.inner_text().contains("Detect ads"))
+        .unwrap()
+        .click();
+    assert_shows(&text_once_shown(&root, &["Looking for ads…"]).await, "Looking for ads…");
+
+    app.destroy();
+    root.remove();
+    Dispatch::<NotificationState>::global().reduce_mut(|s| s.active_tasks = None);
+    sign_out();
+}
+
+/// A pressed row is scaled, which would move a menu inside it, so the menu isn't inside it.
+#[wasm_bindgen_test]
+async fn an_episodes_menu_opens_at_its_button_whatever_the_row_does() {
+    use crate::components::context_menu_button::{ContextMenuButton, PageType};
+    use crate::requests::episode::Episode;
+
+    #[function_component(Row)]
+    fn row() -> Html {
+        html! {
+            <TranslationProvider>
+                <div style="margin-top: 150px; height: 60px; transform: scale(.99);">
+                    <ContextMenuButton episode={Episode { episodeid: 7, ..Default::default() }} page_type={PageType::Default} />
+                </div>
+            </TranslationProvider>
+        }
+    }
+    answer_api_with(json!({}));
+    sign_in();
+    let document = web_sys::window().unwrap().document().unwrap();
+    let root = document.create_element("div").unwrap();
+    document.body().unwrap().append_child(&root).unwrap();
+    let app = yew::Renderer::<Row>::with_root(root.clone()).render();
+    TimeoutFuture::new(100).await;
+    let button = root.query_selector(".context-button-wrapper button").unwrap().unwrap();
+    button.clone().dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    TimeoutFuture::new(100).await;
+    let menu = document.query_selector(".ep-context-menu").unwrap().expect("the menu opens");
+    assert!(!root.contains(Some(&menu)));
+    let (at, below) = (menu.get_bounding_client_rect().top(), button.get_bounding_client_rect().bottom());
+    assert!((at - below - 4.0).abs() < 2.0, "menu at {at}, button ends at {below}");
+    root.clone().dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    TimeoutFuture::new(100).await;
+    assert!(document.query_selector(".ep-context-menu").unwrap().is_none(), "a press elsewhere closes it");
     app.destroy();
     root.remove();
     sign_out();
@@ -1152,6 +1547,58 @@ async fn clips_have_a_tab_of_their_own() {
     assert_shows(&shown, "1:05 – 1:35");
 }
 
+/// Links of clips are managed next to those of whole episodes.
+#[wasm_bindgen_test]
+async fn settings_list_the_links_of_clips() {
+    let mut answer = clip_answer(false);
+    let notes = answer["/api/data/notes"]["notes"].as_array_mut().unwrap();
+    let with = |id: i32, title: &str, share: serde_json::Value, available: bool| {
+        let mut note = notes[0].clone();
+        note["note_id"] = json!(id);
+        note["title"] = json!(title);
+        note["share"] = share;
+        note["available"] = json!(available);
+        note
+    };
+    let key = |expires: serde_json::Value| json!({ "key": "k", "path": "/clip/k", "url": null, "expires_at": expires });
+    *notes = vec![
+        with(1, "Forever", key(json!(null)), true),
+        with(2, "Unsubscribed", key(json!(4102444800i64)), false),
+        with(3, "Ended", key(json!(1000)), true),
+        with(4, "Never shared", json!(null), true),
+    ];
+    answer_api_with(answer);
+    sign_in();
+    let (root, app) = render(Page::SettingsCards).await;
+    let shown = text_once_shown(&root, &["Forever", "Unsubscribed"]).await;
+    let press = |label: &str| {
+        let buttons = root.query_selector_all("button").unwrap();
+        (0..buttons.length())
+            .filter_map(|i| buttons.item(i)?.dyn_into::<web_sys::HtmlElement>().ok())
+            .find(|b| {
+                b.get_attribute("aria-label").as_deref() == Some(label)
+                    || b.text_content().is_some_and(|t| t.trim() == label)
+            })
+            .expect("the button")
+            .click()
+    };
+    let renewable = root.query_selector_all("[aria-label='Change expiry']").unwrap().length();
+    press("Change expiry");
+    let dialog = text_once_shown(&root, &["From today, the link works for"]).await;
+    press("Save");
+    TimeoutFuture::new(300).await;
+    let calls = js_sys::eval("window.__apiCalls.join(' ')").unwrap().as_string().unwrap();
+    close(root, app);
+    sign_out();
+    for text in ["No end date", "A Clipped Episode", "Clipped Show"] {
+        assert_shows(&shown, text);
+    }
+    assert!(!shown.contains("Ended") && !shown.contains("Never shared"), "{shown}");
+    assert_eq!(renewable, 1, "only where the server can renew it: {shown}");
+    assert_shows(&dialog, "From today, the link works for");
+    assert!(calls.contains("/notes/share/1"), "{calls}");
+}
+
 #[wasm_bindgen_test]
 async fn a_server_without_clips_shows_no_tab() {
     let shown = shows_when_signed_in(
@@ -1217,12 +1664,13 @@ fn ask_ready(more: Value) -> Value {
         "/api/data/ai_status": { "available": true, "enabled": true, "connected": true, "ask_ready": true, "ask_remote": true },
         "/api/data/ask/threads": { "threads": [] },
         "/api/data/ask/summary": { "episode_id": 11, "status": "none" },
+        "/api/data/ask/chapters": { "episode_id": 11, "status": "none" },
     });
     routes.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
     routes
 }
 
-const ASK_WORDS: [&str; 5] = ["Ask your library", "Ask about this", "Catch me up", "Summar", "external AI service"];
+const ASK_WORDS: [&str; 6] = ["Make chapters", "Ask your library", "Ask about this", "Catch me up", "Summar", "external AI service"];
 
 #[wasm_bindgen_test]
 async fn without_a_language_model_nothing_hints_at_asking() {
@@ -1262,7 +1710,7 @@ async fn with_a_language_model_every_entry_shows() {
     let shown = shows_when_signed_in(
         Page::AskEntries,
         ask_ready(json!({})),
-        &["Ask your library", "“who bakes?”", "Ask about this episode", "Summarise", "Ask about this podcast", "Catch me up", "external AI service"],
+        &["Ask your library", "“who bakes?”", "Ask about this episode", "Summarise", "Make chapters", "Ask about this podcast", "Catch me up", "external AI service"],
     )
     .await;
     assert_eq!(shown.matches("Ask your library").count(), 2, "search entry and drawer: {shown}");
@@ -1270,9 +1718,302 @@ async fn with_a_language_model_every_entry_shows() {
 
 #[wasm_bindgen_test]
 async fn episodes_without_a_transcript_offer_no_summary() {
-    let routes = ask_ready(json!({ "/api/data/ask/summary": { "episode_id": 11, "status": "no_transcript" } }));
+    let routes = ask_ready(json!({
+        "/api/data/ask/summary": { "episode_id": 11, "status": "no_transcript" },
+        "/api/data/ask/chapters": { "episode_id": 11, "status": "no_transcript" },
+    }));
     let shown = shows_when_signed_in(Page::AskEntries, routes, &["Ask your library"]).await;
     assert!(!shown.contains("Summar") && !shown.contains("Ask about this episode"), "{shown}");
+}
+
+#[wasm_bindgen_test]
+async fn chapters_show_on_the_page_once_they_are_made() {
+    answer_api_with(ask_ready(json!({
+        "/api/data/fetch_podcasting_2_data": {
+            "chapters": [{ "startTime": 0, "title": "Hello" }, { "startTime": 200, "title": "Bread" }],
+            "transcripts": [], "people": [], "chapters_source": "generated", "chapters_approximate": true
+        },
+    })));
+    sign_in();
+    let (root, app) = render(Page::AskEntries).await;
+    text_once_shown(&root, &["Make chapters"]).await;
+    js_sys::eval("window.__api['/api/data/ask/chapters'] = { episode_id: 11, status: 'running', progress: 0.5, stage: 'reading' }").unwrap();
+    click(&root, "button", "Make chapters").await;
+    let working = text_once_shown(&root, &["Reading what was said"]).await;
+    js_sys::eval("window.__api['/api/data/ask/chapters'] = { episode_id: 11, status: 'ready', progress: 1 }").unwrap();
+    let state = Dispatch::<UIState>::global();
+    for _ in 0..40 {
+        if state.get().episode_page_chapters.is_some() {
+            break;
+        }
+        gloo_timers::future::TimeoutFuture::new(100).await;
+    }
+    let made = state.get();
+    close(root, app);
+    sign_out();
+    state.reduce_mut(|s| s.episode_page_chapters = None);
+    assert_shows(&working, "Reading what was said");
+    let titles: Vec<&str> = made.episode_page_chapters.iter().flatten().map(|c| c.title.as_str()).collect();
+    assert_eq!(titles, ["Hello", "Bread"]);
+    assert_eq!((made.episode_page_chapters_from.as_deref(), made.episode_page_chapters_approximate), (Some("generated"), true));
+}
+
+fn plays(episode_id: i32) {
+    let props = AudioPlayerProps {
+        episode: crate::requests::episode::Episode { episodeid: episode_id, ..Default::default() },
+        src: String::new(),
+        title: "Loaves".to_string(),
+        description: String::new(),
+        release_date: String::new(),
+        artwork_url: String::new(),
+        duration: "3600".to_string(),
+        episode_id,
+        duration_sec: 3600.0,
+        start_pos_sec: 754.0,
+        end_pos_sec: 0.0,
+        offline: false,
+        is_youtube: false,
+        is_video: false,
+    };
+    Dispatch::<UIState>::global().reduce_mut(|s| s.currently_playing = Some(props));
+}
+
+/// Leave nothing playing for the tests after this one.
+fn recap_over(root: web_sys::Element, app: yew::AppHandle<Harness>) {
+    close(root, app);
+    sign_out();
+    Dispatch::<UIState>::global().reduce_mut(|s| s.currently_playing = None);
+    Dispatch::<RecapState>::global().set(RecapState::default());
+    Dispatch::<AskState>::global().set(AskState::default());
+}
+
+/// How often `path` was requested.
+fn requests_to(path: &str) -> f64 {
+    js_sys::eval(&format!("window.__apiCalls.filter(u => new URL(u).pathname === '{path}').length")).unwrap().as_f64().unwrap()
+}
+
+fn recap_routes(mode: &str) -> Value {
+    ask_ready(json!({
+        "/api/data/ask/recap_offer": { "offer": true, "mode": mode, "days": 4 },
+        "/api/data/ask/recap_settings": { "mode": mode, "after_days": 3 },
+        "/api/data/ask/recap": { "episode_id": 11, "position": 754, "status": "running", "stage": "reading" },
+    }))
+}
+
+const RECAP_DONE: &str = "window.__api['/api/data/ask/recap'] = { episode_id: 11, position: 754, status: 'ready', earlier: 'It was about bread.', \
+    recent: 'They compared ovens.', moments: [{ text: 'Rye takes longer', start: 700 }] }";
+
+// The menu and the top bar's shortcut.
+
+/// The links of the menu, without settings and sign out.
+fn menu_links(root: &web_sys::Element) -> Vec<String> {
+    let links = root.query_selector_all(".sb-nav .sb-item > span:not(.sb-badge)").unwrap();
+    (0..links.length()).filter_map(|i| links.item(i)?.text_content()).collect()
+}
+
+fn forget_navigation() {
+    Dispatch::<NavState>::global().set(NavState::default());
+}
+
+#[wasm_bindgen_test]
+async fn the_menu_is_as_ever_until_it_is_changed() {
+    forget_navigation();
+    answer_api_with(json!({ "/api/data/navigation": { "menu": [], "shortcut": null } }));
+    sign_in();
+    let (root, app) = render(Page::Navigation).await;
+    assert_eq!(menu_links(&root), [
+        "Home", "Feed", "Inbox", "Collections", "Playlists", "Notes & clips", "History", "Server Downloads",
+        "Podcasts", "People You Follow", "Search", "Discover",
+    ]);
+    assert_eq!(root.query_selector_all(".sb-section").unwrap().length(), 3);
+    let shortcut = root.query_selector(".topbar-queue-btn").unwrap().expect("the queue button");
+    let panel_open = || Dispatch::<UIState>::global().get().queue_panel_open;
+    let before = panel_open();
+    shortcut.unchecked_into::<web_sys::HtmlElement>().click();
+    assert_ne!(panel_open(), before, "it opens the queue panel");
+    Dispatch::<UIState>::global().reduce_mut(|s| s.queue_panel_open = before);
+    close(root, app);
+    sign_out();
+    forget_navigation();
+}
+
+#[wasm_bindgen_test]
+async fn the_menu_and_shortcut_follow_the_settings() {
+    forget_navigation();
+    answer_api_with(json!({
+        "GET /api/data/navigation": { "menu": [{ "page": "queue", "shown": true }, { "page": "feed", "shown": false }], "shortcut": "inbox" },
+        "PUT /api/data/navigation": { "menu": [{ "page": "podcasts", "shown": true }, { "page": "queue", "shown": true }], "shortcut": "user_stats" },
+        "/api/data/inbox/count": { "count": 4 },
+    }));
+    sign_in();
+    let (root, app) = render(Page::Navigation).await;
+    let links = menu_links(&root);
+    assert!(links.contains(&"Queue".to_string()) && !links.contains(&"Feed".to_string()), "{links:?}");
+    let link = |root: &web_sys::Element| root.query_selector(".topbar-shortcut a").unwrap().expect("a link").get_attribute("href").unwrap();
+    assert!(link(&root).ends_with("/inbox"));
+    assert!(root.query_selector(".topbar-queue-btn").unwrap().is_none());
+
+    // Queue is first, so it only goes down. Feed is brought back.
+    let row = |id: &str, part: &str| {
+        let found = root.query_selector(&format!("[data-page={id}] {part}")).unwrap();
+        found.unwrap_or_else(|| panic!("no {part} for {id}")).unchecked_into::<web_sys::HtmlElement>()
+    };
+    let first = root.query_selector("[data-page]").unwrap().unwrap().get_attribute("data-page").unwrap();
+    assert!(row(&first, "button").has_attribute("disabled"));
+    assert!(root.query_selector(".st-savebar").unwrap().is_none(), "nothing to save yet");
+    row("queue", "button:nth-of-type(2)").click();
+    TimeoutFuture::new(50).await;
+    row("feed", "input").click();
+    TimeoutFuture::new(50).await;
+    let drag = |id: &str, event: &str| {
+        let event = js_sys::eval(&format!("new DragEvent('{event}', {{ bubbles: true, cancelable: true }})")).unwrap();
+        row(id, ".st-lead").dispatch_event(event.unchecked_ref()).unwrap();
+        TimeoutFuture::new(50)
+    };
+    drag("search", "dragstart").await;
+    drag("history", "dragover").await;
+    drag("history", "drop").await;
+    assert!(root.query_selector(".is-dragging, .is-before, .is-after").unwrap().is_none());
+    assert_eq!(menu_links(&root), links, "the menu waits for saving");
+
+    click(&root, ".st-savebar button", "Save").await;
+    TimeoutFuture::new(200).await;
+    let sent = js_sys::eval("window.__apiSent.filter(r => r.method === 'PUT').pop().body").unwrap().as_string().unwrap();
+    let sent: Value = serde_json::from_str(&sent).unwrap();
+    let order: Vec<&str> = sent["menu"].as_array().unwrap().iter().map(|p| p["page"].as_str().unwrap()).collect();
+    let at = |id: &str| order.iter().position(|p| *p == id).unwrap();
+    assert!(at("queue") > 0, "{order:?}");
+    assert_eq!(at("search") + 1, at("history"), "{order:?}");
+    assert_eq!(sent["menu"][at("feed")]["shown"], true);
+    assert_eq!(sent["shortcut"], "inbox");
+
+    // What the server stored is what shows.
+    let links = menu_links(&root);
+    let at = |name: &str| links.iter().position(|l| l == name).unwrap();
+    assert!(at("Podcasts") < at("Queue"), "{links:?}");
+    assert!(link(&root).ends_with("/user_stats"));
+    assert!(root.query_selector(".st-savebar").unwrap().is_none());
+    close(root, app);
+    sign_out();
+    forget_navigation();
+}
+
+#[wasm_bindgen_test]
+async fn an_older_server_has_the_default_menu() {
+    forget_navigation();
+    answer_api_with(json!({}));
+    sign_in();
+    let (root, app) = render(Page::Navigation).await;
+    assert_eq!(menu_links(&root)[..3], ["Home", "Feed", "Inbox"]);
+    assert!(root.query_selector(".topbar-queue-btn").unwrap().is_some());
+    close(root, app);
+    sign_out();
+    forget_navigation();
+}
+
+#[wasm_bindgen_test]
+async fn a_queued_episode_can_be_dragged_by_any_part_of_its_card() {
+    let episode = |id: i32, title: &str| {
+        json!({ "episodeid": id, "podcastid": 3, "podcastname": "Show", "episodetitle": title,
+                "episodepubdate": "2026-01-02T03:04:05", "episodeduration": 3600, "listenduration": 0 })
+    };
+    answer_api_with(json!({
+        "/api/data/get_queued_episodes": { "data": [episode(21, "Number One"), episode(22, "Number Two"), episode(23, "Number Three")] },
+        "/api/data/reorder_queue": { "message": "ok" },
+    }));
+    sign_in();
+    let (root, app) = render(Page::Queue).await;
+    let shown = text_once_shown(&root, &["Number Three"]).await;
+    assert_shows(&shown, "Number Three");
+    let drag = |id: i32, part: &str, event: &str| {
+        let event = js_sys::eval(&format!("new DragEvent('{event}', {{ bubbles: true, cancelable: true }})")).unwrap();
+        root.query_selector(&format!("[data-id='{id}'] {part}")).unwrap().unwrap().dispatch_event(event.unchecked_ref()).unwrap();
+        TimeoutFuture::new(50)
+    };
+    drag(21, ".ep-title", "dragstart").await;
+    drag(23, "img", "dragover").await;
+    drag(23, "img", "drop").await;
+    let rows = root.query_selector_all("[data-id] .ep-title").unwrap();
+    let titles: Vec<String> = (0..rows.length()).map(|i| rows.item(i).unwrap().text_content().unwrap().trim().to_string()).collect();
+    assert_eq!(titles, ["Number Two", "Number Three", "Number One"]);
+    assert_eq!(api_calls("reorder_queue"), 1);
+    close(root, app);
+    sign_out();
+}
+
+#[wasm_bindgen_test]
+async fn a_recap_is_made_only_when_asked_for() {
+    answer_api_with(recap_routes("ask"));
+    sign_in();
+    let (root, app) = render(Page::Recap).await;
+    text_once_shown(&root, &["Offer a recap after"]).await;
+    plays(11);
+    recap::started(11, false, 754.0, true);
+    let offered = text_once_shown(&root, &["4 days ago", "external AI service"]).await;
+    let made_before = requests_to("/api/data/ask/recap");
+    click(&root, ".recap-card .ask-tool", "Recap").await;
+    let working = text_once_shown(&root, &["Reading what was said"]).await;
+    js_sys::eval(RECAP_DONE).unwrap();
+    let done = text_once_shown(&root, &["They compared ovens.", "Rye takes longer"]).await;
+    click(&root, ".recap-off", "").await;
+    TimeoutFuture::new(100).await;
+    let after = text(&root);
+    recap_over(root, app);
+    assert_shows(&offered, "Want a short recap");
+    assert_eq!(made_before, 0.0, "nothing is sent before it's asked for");
+    assert_shows(&working, "Reading what was said");
+    for part in ["It was about bread.", "11:40", "Back to 12:34", "Don't offer recaps"] {
+        assert_shows(&done, part);
+    }
+    assert!(!after.contains("They compared ovens."), "turning recaps off closes the card: {after}");
+}
+
+#[wasm_bindgen_test]
+async fn a_recap_can_come_by_itself_and_be_dismissed() {
+    answer_api_with(recap_routes("auto"));
+    js_sys::eval(RECAP_DONE).unwrap();
+    sign_in();
+    let (root, app) = render(Page::Recap).await;
+    text_once_shown(&root, &["Offer a recap after"]).await;
+    plays(11);
+    recap::started(11, false, 754.0, true);
+    let shown = text_once_shown(&root, &["They compared ovens."]).await;
+    plays(12);
+    TimeoutFuture::new(50).await;
+    let other = text(&root);
+    plays(11);
+    TimeoutFuture::new(50).await;
+    click(&root, ".recap-card header button", "").await;
+    let dismissed = text(&root);
+    recap_over(root, app);
+    assert_shows(&shown, "They compared ovens.");
+    assert!(!other.contains("They compared ovens."), "another episode plays: {other}");
+    assert!(!dismissed.contains("They compared ovens."), "{dismissed}");
+}
+
+#[wasm_bindgen_test]
+async fn a_recap_is_offered_only_when_going_on_where_one_left_off() {
+    answer_api_with(recap_routes("ask"));
+    sign_in();
+    let (root, app) = render(Page::Recap).await;
+    text_once_shown(&root, &["Offer a recap after"]).await;
+    plays(11);
+    recap::started(11, false, 754.0, false);
+    recap::started(11, true, 754.0, true);
+    recap::started(0, false, 754.0, true);
+    recap::started(11, false, 0.0, true);
+    TimeoutFuture::new(200).await;
+    let asked = requests_to("/api/data/ask/recap_offer");
+    // The feature going away takes a card that's showing with it.
+    recap::started(11, false, 754.0, true);
+    let offered = text_once_shown(&root, &["4 days ago"]).await;
+    Dispatch::<AskState>::global().set(AskState::default());
+    TimeoutFuture::new(50).await;
+    let gone = text(&root);
+    recap_over(root, app);
+    assert_eq!(asked, 0.0, "a picked moment, a video, an unknown episode and a fresh start");
+    assert_shows(&offered, "4 days ago");
+    assert!(gone.trim().is_empty(), "{gone}");
 }
 
 #[wasm_bindgen_test]
@@ -1370,6 +2111,72 @@ async fn an_answer_is_plain_text_with_the_moments_it_rests_on() {
         assert_shows(&shown, e);
     }
     assert!(!injected);
+}
+
+#[wasm_bindgen_test]
+async fn what_an_answer_rests_on_can_be_clipped_noted_and_opened() {
+    let source = |start: Value, end: Value, text: &str| json!({ "episode_id": 11, "start": start, "end": end, "text": text });
+    let thread = json!({ "thread_id": 5, "questions": [{
+        "ask_id": 5, "thread_id": 5, "question": "Who bakes?", "status": "done",
+        "answer": {
+            "claims": [{ "text": "Ann does.", "sources": [1] }],
+            "sources": [
+                source(json!(754.0), json!(766.0), "I bake bread"),
+                source(json!(60.0), json!(70.0), "Already clipped"),
+                source(json!(null), json!(null), "Said without a time")
+            ],
+            "episodes": [{ "episode_id": 11, "podcast_id": 3, "title": "Loaves", "podcast": "Bread Show", "artwork": "", "audio_url": "https://a.test/1.mp3" }],
+            "nothing": null, "searched": 4
+        }
+    }] });
+    let mut routes = ask_ready(json!({ "/api/data/ask/threads/5": thread }));
+    routes["/api/data/notes"] = clip_answer(false)["/api/data/notes"].clone();
+    let history = web_sys::window().unwrap().history().unwrap();
+    let before = web_sys::window().unwrap().location().href().unwrap();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/ask?thread=5")).unwrap();
+    answer_api_with(routes);
+    sign_in();
+    let (root, app) = render(Page::Ask).await;
+    text_once_shown(&root, &["I bake bread", "Said without a time"]).await;
+    let labels = || {
+        let found = root.query_selector_all(".ask-moment-tools button").unwrap();
+        (0..found.length())
+            .map(|i| found.item(i).unwrap().dyn_into::<web_sys::Element>().unwrap().get_attribute("aria-label").unwrap())
+            .collect::<Vec<_>>()
+    };
+    for _ in 0..30 {
+        if labels().len() == 5 {
+            break;
+        }
+        TimeoutFuture::new(100).await;
+    }
+    let offered = labels();
+    let podcast = root.query_selector("button.ln-group-podcast").unwrap().map(|b| b.text_content().unwrap());
+    let body: web_sys::Element = web_sys::window().unwrap().document().unwrap().body().unwrap().into();
+    let press = |i: u32| {
+        let found = root.query_selector_all(".ask-moment-tools button").unwrap();
+        found.item(i).unwrap().dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    };
+    let values = |selector: &str| {
+        let found = body.query_selector_all(selector).unwrap();
+        (0..found.length()).map(|i| found.item(i).unwrap().dyn_into::<web_sys::HtmlInputElement>().unwrap().value()).collect::<Vec<_>>()
+    };
+    // Sources are listed by time, the one without a time first.
+    press(0);
+    TimeoutFuture::new(200).await;
+    let quote = body.query_selector(".ln-editor textarea").unwrap().unwrap().dyn_into::<web_sys::HtmlTextAreaElement>().unwrap().value();
+    click(&body, ".ln-editor .pm-btn--ghost", "Close").await;
+    press(4);
+    TimeoutFuture::new(200).await;
+    let times = values(".ln-editor .ln-time input");
+    click(&body, ".ln-editor .pm-btn--ghost", "Close").await;
+    close(root, app);
+    sign_out();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&before)).unwrap();
+    assert_eq!(offered, ["Add note", "Edit clip", "Add note", "Make clip", "Add note"]);
+    assert_eq!(podcast.as_deref(), Some("Bread Show"));
+    assert!(quote.starts_with("“Said without a time”"), "{quote}");
+    assert_eq!(times, ["12:34", "12:46"]);
 }
 
 fn named_podcasts(names: &[(&str, &str)]) -> Value {
@@ -1559,4 +2366,150 @@ async fn a_reloaded_episode_page_waits_for_the_sign_in() {
     sign_out();
     history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&before)).unwrap();
     assert_shows(&shown, "Rye at last");
+}
+
+/// The page of an episode with a description, that can have a summary and chapters made.
+async fn episode_page(phone: bool, podcasting_2: Value) -> (web_sys::Element, impl FnOnce()) {
+    let history = web_sys::window().unwrap().history().unwrap();
+    let before = web_sys::window().unwrap().location().href().unwrap();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/episode?episode_id=11")).unwrap();
+    answer_api_with(ask_ready(json!({
+        "/api/data/get_episode_metadata": { "episode": {
+            "episodeid": 11, "podcastid": 3, "podcastname": "Bread Weekly", "episodetitle": "Rye at last",
+            "episodedescription": "All about rye", "episodepubdate": "2026-12-01T08:00:00",
+            "episodeurl": "https://cdn.example.invalid/rye.mp3", "episodeduration": 1800
+        } },
+        "/api/data/check_episode_in_db/2": { "episode_in_db": true },
+        "/api/data/people/episode/11": [],
+        "/api/data/fetch_podcasting_2_data": podcasting_2,
+    })));
+    sign_in();
+    let width = if phone { 390 } else { 1280 };
+    let own_width = js_sys::eval("Object.getOwnPropertyDescriptor(window, 'innerWidth')").unwrap();
+    js_sys::eval(&format!("Object.defineProperty(window, 'innerWidth', {{ configurable: true, value: {width} }})")).unwrap();
+    let (root, app) = render(Page::Episode).await;
+    let mounted = root.clone();
+    (root, move || {
+        close(mounted, app);
+        sign_out();
+        let window = web_sys::window().unwrap();
+        js_sys::Object::define_property(&window, &"innerWidth".into(), own_width.unchecked_ref());
+        Dispatch::<UIState>::global().reduce_mut(|s| {
+            s.is_mobile = None;
+            s.episode_page_chapters = None;
+            s.episode_page_transcript = None;
+            s.episode_page_people = None;
+        });
+        history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&before)).unwrap();
+    })
+}
+
+#[wasm_bindgen_test]
+async fn on_a_phone_the_description_comes_first_and_the_rest_is_in_tabs() {
+    let chapters = json!([{ "startTime": 0, "title": "Hello" }, { "startTime": 200, "title": "Sourdough" }]);
+    let (root, close) = episode_page(true, json!({ "chapters": chapters, "transcripts": [], "people": [] })).await;
+    let first = text_once_shown(&root, &["All about rye", "Chapters", "Summary", "Transcript"]).await;
+    click(&root, ".ep-tab", "Chapters").await;
+    let listed = text_once_shown(&root, &["Sourdough"]).await;
+    click(&root, ".ep-tab", "Summary").await;
+    let summary = text_once_shown(&root, &["Summarise"]).await;
+    click(&root, ".ep-tab", "In This Episode").await;
+    click(&root, ".ep-pane button", "Add people").await;
+    let people = root.owner_document().unwrap().body().unwrap().inner_text();
+    close();
+    for tab in ["All about rye", "Chapters", "Summary", "Transcript"] {
+        assert_shows(&first, tab);
+    }
+    assert!(!first.contains("Summarise") && !first.contains("Sourdough"), "{first}");
+    assert_shows(&listed, "Sourdough");
+    assert!(!listed.contains("All about rye"), "{listed}");
+    assert_shows(&summary, "Summarise");
+    assert_shows(&people, "on this episode?");
+}
+
+#[wasm_bindgen_test]
+async fn on_a_phone_chapters_can_be_made_from_their_tab() {
+    let (root, close) = episode_page(true, json!({ "chapters": [], "transcripts": [], "people": [] })).await;
+    let first = text_once_shown(&root, &["All about rye", "Chapters"]).await;
+    click(&root, ".ep-tab", "Chapters").await;
+    let chapters = text_once_shown(&root, &["Make chapters"]).await;
+    close();
+    assert!(!first.contains("Make chapters"), "{first}");
+    assert_shows(&chapters, "Make chapters");
+}
+
+#[wasm_bindgen_test]
+async fn on_a_wide_screen_the_summary_stays_above_the_tabs() {
+    let (root, close) = episode_page(false, json!({ "chapters": [], "transcripts": [], "people": [] })).await;
+    let shown = text_once_shown(&root, &["All about rye", "Summarise", "Make chapters"]).await;
+    let tabs = text(&root.query_selector(".ep-tabs").unwrap().expect("tabs"));
+    close();
+    for part in ["All about rye", "Summarise", "Make chapters"] {
+        assert_shows(&shown, part);
+    }
+    assert!(!tabs.contains("Summary") && !tabs.contains("Chapters"), "{tabs}");
+}
+
+/// Load `src` in the player as a click on play does, starting at `position`.
+fn start_playing(src: &str, position: f64) -> web_sys::HtmlMediaElement {
+    let ui = Dispatch::<UIState>::global();
+    plays(11);
+    crate::components::progress::count_play_once_started();
+    ui.reduce_mut(|s| {
+        s.audio_playing = Some(true);
+        s.loading_episode_id = Some(11);
+        s.set_media_source(src.to_string(), false, Dispatch::<UIState>::global());
+    });
+    let element = ui.get().media_element.as_ref().unwrap().as_media_element().clone();
+    element.set_current_time(position);
+    let _ = element.play().map(|playing| {
+        wasm_bindgen_futures::spawn_local(async move {
+            let _ = wasm_bindgen_futures::JsFuture::from(playing).await;
+        })
+    });
+    element
+}
+
+fn plays_counted() -> f64 {
+    js_sys::eval("window.__apiSent.filter(r => r.path.includes('increment_played')).length").unwrap().as_f64().unwrap()
+}
+
+#[wasm_bindgen_test]
+async fn an_episode_that_cannot_be_played_says_so_and_counts_for_nothing() {
+    answer_api_with(json!({}));
+    sign_in();
+    let ui = Dispatch::<UIState>::global();
+    let notices = Dispatch::<NotificationState>::global();
+    // From the start, and where the user left off.
+    for position in [0.0, 754.0] {
+        notices.reduce_mut(|n| n.error_message = None);
+        let element = start_playing("/no-such-episode.mp3", position);
+        assert!(!crate::components::progress::is_playing(&element), "nothing has loaded yet");
+        for _ in 0..50 {
+            if notices.get().error_message.is_some() {
+                break;
+            }
+            gloo_timers::future::TimeoutFuture::new(100).await;
+        }
+        assert_shows(notices.get().error_message.as_deref().unwrap_or_default(), "couldn't be played");
+        assert_eq!((ui.get().audio_playing, ui.get().loading_episode_id), (Some(false), None));
+        assert!(element.paused());
+    }
+    // The next thing to play doesn't count for the one that failed.
+    crate::components::progress::play_started();
+    gloo_timers::future::TimeoutFuture::new(50).await;
+    assert_eq!(plays_counted(), 0.0);
+
+    crate::components::progress::count_play_once_started();
+    crate::components::progress::play_started();
+    crate::components::progress::play_started();
+    gloo_timers::future::TimeoutFuture::new(50).await;
+    let counted = plays_counted();
+    notices.reduce_mut(|n| n.error_message = None);
+    ui.reduce_mut(|s| {
+        s.currently_playing = None;
+        s.media_element = None;
+    });
+    sign_out();
+    assert_eq!(counted, 1.0, "once, however often it's paused and resumed");
 }

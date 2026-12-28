@@ -4,9 +4,11 @@
 // of the time [AskService.feature] is off and nothing in the app shows a trace of it.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/entities/pinepods_episode.dart';
 
 @immutable
@@ -91,12 +93,29 @@ class AskClaim {
 
 class AskSource {
   final int episodeId;
-  final double? start;
+  final double? start, end;
   final String text;
+
+  /// From where to where it was said. Older answers don't have the end.
+  (double, double)? get stretch {
+    final from = start, to = end;
+    if (from == null) return null;
+    return (from, to != null && to >= from + 1 ? to : from + math.max(5, text.length / 15));
+  }
+
+  /// The note, or the clip, already made of this.
+  ListeningNote? keptIn(List<ListeningNote> notes, {required bool clip}) => notes.where((n) => n.isClip == clip).where((n) {
+        final at = n.start;
+        return switch (stretch) {
+          (final from, final to) => at != null && at < to - 0.5 && (n.end ?? at + 1) > from + 0.5,
+          null => at == null && text.isNotEmpty && n.text.contains(text),
+        };
+      }).firstOrNull;
 
   AskSource.fromJson(Map<String, dynamic> json)
       : episodeId = json['episode_id'] as int,
         start = _double(json['start']),
+        end = _double(json['end']),
         text = json['text'] as String? ?? '';
 }
 
@@ -199,6 +218,58 @@ class EpisodeSummary {
 
   bool get running => status == 'running';
 }
+
+/// Chapters made from an episode's transcript.
+class EpisodeChapters {
+  /// As for [EpisodeSummary].
+  final String status;
+  final double progress;
+  final String? stage, error;
+  final List<({String title, double start})> chapters;
+
+  /// The episode has some from its feed or audio file, which are shown instead.
+  final bool hasOwn;
+
+  EpisodeChapters.fromJson(Map<String, dynamic> json)
+      : status = json['status'] as String? ?? 'no_transcript',
+        progress = _double(json['progress']) ?? 0,
+        stage = json['stage'] as String?,
+        error = json['error'] as String?,
+        hasOwn = json['has_own'] == true,
+        chapters = _list(
+            json['chapters'], (c) => (title: c['title'] as String? ?? '', start: _double(c['startTime']) ?? 0));
+
+  bool get running => status == 'running';
+}
+
+/// What was said in an episode up to where the user left it.
+class EpisodeRecap {
+  /// As for [EpisodeSummary].
+  final String status;
+  final String? stage, error, earlier, recent;
+  final List<({String text, double? start})> moments;
+
+  const EpisodeRecap.running()
+      : status = 'running',
+        stage = null,
+        error = null,
+        earlier = null,
+        recent = null,
+        moments = const [];
+
+  EpisodeRecap.fromJson(Map<String, dynamic> json)
+      : status = json['status'] as String? ?? 'none',
+        stage = json['stage'] as String?,
+        error = json['error'] as String?,
+        earlier = json['earlier'] as String?,
+        recent = json['recent'] as String?,
+        moments = _list(json['moments'], (p) => (text: p['text'] as String? ?? '', start: _double(p['start'])));
+
+  bool get running => status == 'running';
+}
+
+/// `mode` is `off`, `ask` or `auto`; `days` how long a break has to be.
+typedef RecapSettings = ({String mode, int days});
 
 class CatchUpEpisode {
   final AskEpisode episode;
@@ -308,6 +379,35 @@ class AskService {
 
   Future<EpisodeSummary> summarise(int episodeId) async =>
       EpisodeSummary.fromJson(await _send('POST', '/summary', {'episode_id': episodeId}));
+
+  Future<EpisodeChapters> chapters(int episodeId) async =>
+      EpisodeChapters.fromJson(await _send('GET', '/chapters?episode_id=$episodeId'));
+
+  /// [again] replaces the ones made before.
+  Future<EpisodeChapters> makeChapters(int episodeId, {bool again = false}) async =>
+      EpisodeChapters.fromJson(await _send('POST', '/chapters', {'episode_id': episodeId, 'again': again}));
+
+  /// Whether to offer a recap of an episode the user goes on with. Ask before reporting progress:
+  /// that ends the break.
+  Future<({bool offer, String mode, int days})> recapOffer(int episodeId, int position) async {
+    final json = await _send('GET', '/recap_offer?episode_id=$episodeId&position=$position');
+    return (offer: json['offer'] == true, mode: json['mode'] as String? ?? 'ask', days: json['days'] as int? ?? 0);
+  }
+
+  Future<EpisodeRecap> recap(int episodeId, int position) async =>
+      EpisodeRecap.fromJson(await _send('GET', '/recap?episode_id=$episodeId&position=$position'));
+
+  Future<EpisodeRecap> makeRecap(int episodeId, int position) async =>
+      EpisodeRecap.fromJson(await _send('POST', '/recap', {'episode_id': episodeId, 'position': position}));
+
+  static RecapSettings _recapSettings(Map<String, dynamic> json) =>
+      (mode: json['mode'] as String? ?? 'ask', days: json['after_days'] as int? ?? 3);
+
+  Future<RecapSettings> recapSettings() async => _recapSettings(await _send('GET', '/recap_settings'));
+
+  /// What's left out stays as it is. Returns the settings as stored.
+  Future<RecapSettings> setRecapSettings({String? mode, int? days}) async => _recapSettings(await _send(
+      'POST', '/recap_settings', {if (mode != null) 'mode': mode, if (days != null) 'after_days': days}));
 
   Future<List<CatchUpEpisode>> catchUp(int podcastId) async =>
       _list((await _send('GET', '/catch_up?podcast_id=$podcastId'))['episodes'], CatchUpEpisode.fromJson);

@@ -1,21 +1,29 @@
 // lib/ui/pinepods/ask.dart
-// Ask about the transcripts of one's podcasts, plus the summary on the episode page and "catch me
-// up" on the podcast page. Everything here is wrapped in [AskOnly]: while the server has no
+// Ask about the transcripts of one's podcasts, plus the summary and chapters on the episode page and
+// "catch me up" on the podcast page. Everything here is wrapped in [AskOnly]: while the server has no
 // language model to answer with, none of it exists.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
 import 'package:pinepods_mobile/l10n/app_localizations.dart';
+import 'package:pinepods_mobile/bloc/podcast/audio_bloc.dart';
 import 'package:pinepods_mobile/services/ask/ask_service.dart';
+import 'package:pinepods_mobile/services/ask/recap_service.dart';
 import 'package:pinepods_mobile/services/global_services.dart';
+import 'package:pinepods_mobile/services/notes/listening_notes_store.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
+import 'package:pinepods_mobile/ui/pinepods/clips.dart';
 import 'package:pinepods_mobile/ui/pinepods/episode_details.dart';
+import 'package:pinepods_mobile/ui/pinepods/listening_notes.dart';
+import 'package:pinepods_mobile/ui/pinepods/podcast_nav.dart';
 import 'package:pinepods_mobile/ui/widgets/lazy_network_image.dart';
 import 'package:pinepods_mobile/ui/widgets/podcast_picker_sheet.dart';
 import 'package:pinepods_mobile/ui/widgets/soft_ui.dart';
 import 'package:pinepods_mobile/ui/widgets/transcript_hit_card.dart';
+import 'package:provider/provider.dart';
 
 AskService get _ask => AskService.instance;
 
@@ -165,7 +173,10 @@ class _Fine extends StatelessWidget {
 
 /// Said wherever something can be asked while the model runs elsewhere.
 class AskRemoteNotice extends StatelessWidget {
-  const AskRemoteNotice({super.key});
+  /// What is sent, when it isn't a question.
+  final String? text;
+
+  const AskRemoteNotice({super.key, this.text});
 
   @override
   Widget build(BuildContext context) => AskOnly(
@@ -177,7 +188,7 @@ class AskRemoteNotice extends StatelessWidget {
                     padding: const EdgeInsets.only(top: 9, right: 8),
                     child: Icon(PhosphorIconsRegular.cloudArrowUp, size: 16, color: Theme.of(context).hintColor),
                   ),
-                  Expanded(child: _Fine(L.of(context)!.ask_remote_notice)),
+                  Expanded(child: _Fine(text ?? L.of(context)!.ask_remote_notice)),
                 ],
               )
             : const SizedBox.shrink(),
@@ -189,8 +200,9 @@ class _Moment extends StatelessWidget {
   final String text;
   final double? start;
   final void Function(double seconds)? onPlay;
+  final List<Widget> actions;
 
-  const _Moment({required this.text, required this.start, required this.onPlay});
+  const _Moment({required this.text, required this.start, required this.onPlay, this.actions = const []});
 
   @override
   Widget build(BuildContext context) {
@@ -210,6 +222,7 @@ class _Moment extends StatelessWidget {
             ),
           const SizedBox(width: 10),
           Expanded(child: Text(text, style: theme.textTheme.bodyMedium!.copyWith(height: 1.4))),
+          ...actions,
         ],
       ),
     );
@@ -226,6 +239,7 @@ class _EpisodeHead extends StatelessWidget {
     final theme = Theme.of(context);
     final date = DateTime.tryParse(episode.published);
     final locale = Localizations.localeOf(context).toString();
+    final small = theme.textTheme.bodySmall!.copyWith(color: theme.hintColor);
     return InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: () => Navigator.push(
@@ -244,11 +258,21 @@ class _EpisodeHead extends StatelessWidget {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w600)),
-                Text(
-                  [episode.podcast, if (date != null) DateFormat.yMMMd(locale).format(date)].join(' · '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall!.copyWith(color: theme.hintColor),
+                Row(
+                  children: [
+                    Flexible(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(6),
+                        onTap: () => navigateToPodcastById(context, episode.podcastId,
+                            fallbackTitle: episode.podcast, fallbackArtwork: episode.artwork),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 5),
+                          child: Text(episode.podcast, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
+                        ),
+                      ),
+                    ),
+                    if (date != null) Text(' · ${DateFormat.yMMMd(locale).format(date)}', style: small),
+                  ],
                 ),
               ],
             ),
@@ -270,6 +294,85 @@ class _Card extends StatelessWidget {
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(color: softFill(Theme.of(context)), borderRadius: BorderRadius.circular(16)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+      );
+}
+
+/// One episode of an answer with what was said in it, to play, clip or write a note on.
+class _SourceCard extends StatefulWidget {
+  final AskEpisode episode;
+  final List<AskSource> sources;
+
+  const _SourceCard({super.key, required this.episode, required this.sources});
+
+  @override
+  State<_SourceCard> createState() => _SourceCardState();
+}
+
+class _SourceCardState extends State<_SourceCard> {
+  ListeningNotesStore get _notes => ListeningNotesStore.instance;
+  late final _target = NoteTarget.episode(widget.episode.id);
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_notes.load(_target));
+  }
+
+  ListeningNote _draft(AskSource s) => ListeningNote(
+        clientId: ListeningNotesStore.newClientId(),
+        item: _target.item,
+        episodeId: _target.id,
+        podcastId: widget.episode.podcastId,
+        start: s.stretch?.$1,
+        end: s.stretch?.$2,
+        // Without times there is no telling later which words were meant.
+        text: s.start == null ? '“${s.text}”\n\n' : '',
+        episodeTitle: widget.episode.title,
+        podcastName: widget.episode.podcast,
+        artwork: widget.episode.artwork,
+      );
+
+  Widget _action(IconData icon, String label, {required bool on, required VoidCallback onPressed}) {
+    final theme = Theme.of(context);
+    return IconButton(
+      tooltip: label,
+      visualDensity: VisualDensity.compact,
+      icon: Icon(icon, size: 19, color: on ? theme.colorScheme.primary : theme.hintColor),
+      onPressed: onPressed,
+    );
+  }
+
+  List<Widget> _actions(AskSource s, List<ListeningNote> notes) {
+    final l = L.of(context)!;
+    final clip = s.keptIn(notes, clip: true), note = s.keptIn(notes, clip: false);
+    return [
+      if (s.start != null && _notes.clips)
+        _action(PhosphorIconsRegular.scissors, clip == null ? l.clips_make : l.clips_edit,
+            on: clip != null,
+            onPressed: () => clip == null ? saveClip(context, _draft(s)) : showClipEditor(context, clip)),
+      _action(PhosphorIconsRegular.notePencil, note == null ? l.listening_notes_add : l.listening_notes_edit,
+          on: note != null,
+          onPressed: () => showNoteEditor(context, note ?? _draft(s),
+              mode: note == null ? NoteEditorMode.create : NoteEditorMode.edit)),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: _notes,
+        builder: (context, _) {
+          final notes = _notes.on(_target);
+          return _Card(children: [
+            _EpisodeHead(widget.episode),
+            for (final s in widget.sources)
+              _Moment(
+                text: s.text,
+                start: s.start,
+                onPlay: (t) => _playFrom(this.context, widget.episode, t),
+                actions: _notes.unsupported ? const [] : _actions(s, notes),
+              ),
+          ]);
+        },
       );
 }
 
@@ -321,11 +424,7 @@ class _AnswerView extends StatelessWidget {
       ),
       for (final MapEntry(key: id, value: sources) in answer.byEpisode.entries)
         if (answer.episodes[id] case final AskEpisode episode)
-          _Card(children: [
-            _EpisodeHead(episode),
-            for (final s in sources)
-              _Moment(text: s.text, start: s.start, onPlay: (t) => _playFrom(context, episode, t)),
-          ])
+          _SourceCard(key: ValueKey(id), episode: episode, sources: sources)
         else
           _Fine(L.of(context)!.ask_source_gone),
     ];
@@ -896,6 +995,121 @@ class _EpisodeSummarySectionState extends State<EpisodeSummarySection> {
       );
 }
 
+/// On the episode page: chapters made from the transcript, or a way to get them. Only for episodes
+/// with a transcript and without chapters of their own.
+class EpisodeChaptersSection extends StatefulWidget {
+  final int episodeId;
+  final void Function(double seconds) onPlayFrom;
+
+  /// New ones were made; the player may be playing the episode.
+  final VoidCallback onMade;
+
+  const EpisodeChaptersSection({super.key, required this.episodeId, required this.onPlayFrom, required this.onMade});
+
+  @override
+  State<EpisodeChaptersSection> createState() => _EpisodeChaptersSectionState();
+}
+
+class _EpisodeChaptersSectionState extends State<EpisodeChaptersSection> {
+  EpisodeChapters? _chapters;
+  Timer? _poll;
+
+  @override
+  void initState() {
+    super.initState();
+    _ask.feature.addListener(_load);
+    unawaited(_load());
+  }
+
+  @override
+  void didUpdateWidget(EpisodeChaptersSection old) {
+    super.didUpdateWidget(old);
+    if (old.episodeId != widget.episodeId) {
+      _chapters = null;
+      unawaited(_load());
+    }
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    _ask.feature.removeListener(_load);
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    _poll?.cancel();
+    if (!_ask.feature.value.ready) return;
+    final id = widget.episodeId;
+    try {
+      _show(id, await _ask.chapters(id));
+    } catch (_) {
+      if (mounted) _again();
+    }
+  }
+
+  void _show(int id, EpisodeChapters chapters) {
+    if (!mounted || id != widget.episodeId) return;
+    final made = (_chapters?.running ?? false) && chapters.status == 'ready';
+    setState(() => _chapters = chapters);
+    if (made) widget.onMade();
+    _again();
+  }
+
+  void _again() {
+    _poll?.cancel();
+    if (_chapters?.running ?? false) _poll = Timer(const Duration(seconds: 2), _load);
+  }
+
+  Future<void> _make({bool again = false}) async {
+    final id = widget.episodeId;
+    try {
+      _show(id, await _ask.makeChapters(id, again: again));
+    } catch (e) {
+      if (mounted) _showError(context, e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AskOnly(
+        builder: (context, _) {
+          final c = _chapters;
+          if (c == null || c.hasOwn || c.status == 'no_transcript') return const SizedBox.shrink();
+          final l = L.of(context)!;
+          final theme = Theme.of(context);
+          final ready = c.status == 'ready';
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: 20),
+              Text(l.chapters_label, style: theme.textTheme.titleMedium!.copyWith(fontWeight: FontWeight.bold)),
+              for (final chapter in c.chapters)
+                _Moment(text: chapter.title, start: chapter.start, onPlay: widget.onPlayFrom),
+              if (c.running) _Working(stage: c.stage, progress: c.progress),
+              if (c.status == 'failed') _Fine(_failure(l, c.error)),
+              if (c.status == 'none') ...[_Fine(l.ask_chapters_hint), const AskRemoteNotice()],
+              if (ready) _Fine(l.ask_chapters_note),
+              if (!c.running) ...[
+                const SizedBox(height: 10),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: OutlinedButton.icon(
+                    onPressed: () => _make(again: ready),
+                    icon: const Icon(PhosphorIconsRegular.listNumbers, size: 18),
+                    label: Text(switch (c.status) {
+                      'ready' => l.ask_chapters_again,
+                      'failed' => l.ask_try_again,
+                      _ => l.ask_make_chapters,
+                    }),
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      );
+}
+
 /// On the podcast page: catch up on unplayed episodes, or ask about the podcast.
 class PodcastAskActions extends StatefulWidget {
   final int podcastId;
@@ -1061,6 +1275,140 @@ class _CatchUpViewState extends State<_CatchUpView> {
                 ..._summaryBody(context, e.summary, (t) => _playFrom(context, e.episode, t)),
               ]),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// "Where was I?", by the player: offers a recap of what was heard before a break, then shows it.
+/// Takes no room while there's nothing to offer.
+class RecapCard extends StatelessWidget {
+  const RecapCard({super.key});
+
+  RecapService get _recaps => RecapService.instance;
+
+  Future<void> _make(BuildContext context) async {
+    try {
+      await _recaps.make();
+    } catch (e) {
+      if (context.mounted) _showError(context, e);
+    }
+  }
+
+  Future<void> _turnOff(BuildContext context) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final done = L.of(context)!.recap_turned_off;
+    try {
+      await _ask.setRecapSettings(mode: 'off');
+      _recaps.dismiss();
+      messenger?.showSnackBar(SnackBar(content: Text(done)));
+    } catch (e) {
+      if (context.mounted) _showError(context, e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AskOnly(
+        builder: (context, _) => ValueListenableBuilder<RecapOffer?>(
+          valueListenable: _recaps.offer,
+          builder: (context, offer, _) => offer == null ? const SizedBox.shrink() : _card(context, offer),
+        ),
+      );
+
+  Widget _card(BuildContext context, RecapOffer offer) {
+    final l = L.of(context)!;
+    final theme = Theme.of(context);
+    final recap = offer.recap;
+    final leftAt = formatTranscriptTime(offer.position.toDouble());
+    void seek(double seconds) => Provider.of<AudioBloc>(context, listen: false).transitionPosition(seconds);
+    final text = theme.textTheme.bodyMedium!.copyWith(height: 1.45);
+    Widget paragraph(InlineSpan span, [Color? color]) => Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text.rich(span, style: text.copyWith(color: color)),
+        );
+    final List<Widget> body;
+    if (recap != null && recap.running) {
+      body = [_Working(stage: recap.stage)];
+    } else if (recap != null && recap.status == 'ready') {
+      body = [
+        if (recap.earlier case final String earlier) paragraph(TextSpan(text: earlier), theme.hintColor),
+        paragraph(TextSpan(children: [
+          TextSpan(text: '${l.recap_recent} ', style: const TextStyle(fontWeight: FontWeight.w600)),
+          TextSpan(text: recap.recent ?? ''),
+        ])),
+        for (final m in recap.moments) _Moment(text: m.text, start: m.start, onPlay: seek),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton(onPressed: () => seek(offer.position.toDouble()), child: Text(l.recap_back(leftAt))),
+        ),
+        _Fine(l.recap_note(leftAt)),
+      ];
+    } else {
+      body = [
+        paragraph(TextSpan(text: recap == null ? '${l.recap_days(offer.days)} ${l.recap_offer}' : _failure(l, recap.error))),
+        AskRemoteNotice(text: l.recap_remote_notice),
+        const SizedBox(height: 10),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: FilledButton.tonalIcon(
+            onPressed: () => _make(context),
+            icon: const Icon(PhosphorIconsRegular.clockCounterClockwise, size: 18),
+            label: Text(recap == null ? l.recap_make : l.ask_try_again),
+          ),
+        ),
+      ];
+    }
+    return Semantics(
+      container: true,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.45),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+          child: Material(
+            color: theme.colorScheme.surface,
+            elevation: 4,
+            clipBehavior: Clip.antiAlias,
+            borderRadius: BorderRadius.circular(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const SizedBox(width: 16),
+                    const Icon(PhosphorIconsRegular.clockCounterClockwise, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(l.recap_title,
+                          style: theme.textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w600)),
+                    ),
+                    IconButton(
+                      icon: const Icon(PhosphorIconsRegular.x, size: 18),
+                      tooltip: l.recap_dismiss,
+                      onPressed: _recaps.dismiss,
+                    ),
+                  ],
+                ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: body),
+                  ),
+                ),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: TextButton(
+                      onPressed: () => _turnOff(context),
+                      child: Text(l.recap_turn_off, style: TextStyle(color: theme.hintColor)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

@@ -67,6 +67,7 @@ const PAGES: &[PageDef] = &[
             sec("theme", "ph-paint-roller", "settings.change_theme", Some("settings.choose_preferred_theme"), "theme dark light colour color accent artwork"),
             sec("custom_themes", "ph-palette", "settings.custom_themes", Some("settings.custom_themes_description"), "theme colour color create"),
             sec("display", "ph-monitor", "settings.display_settings", Some("start_page_options.start_page_description"), "start page home landing count layout"),
+            sec("navigation", "ph-sidebar-simple", "navigation_settings.title", Some("navigation_settings.description"), "menu sidebar nav bar pages order hide show reorder shortcut top bar icon queue feed inbox"),
         ],
     },
     PageDef {
@@ -75,7 +76,7 @@ const PAGES: &[PageDef] = &[
         title: "settings.page_playback",
         group: Group::Personal,
         sections: &[
-            sec("playback", "ph-play-circle", "settings.playback_settings", Some("playback_settings.playback_preferences_description"), "speed volume skip forward back seek queue autoplay silence trim sponsorblock youtube sponsor intro"),
+            sec("playback", "ph-play-circle", "settings.playback_settings", Some("playback_settings.playback_preferences_description"), "speed volume skip forward back seek queue autoplay silence trim sponsorblock youtube sponsor intro recap resume"),
             sec("auto_delete", "ph-trash", "settings.auto_delete_settings", Some("auto_delete_settings.description"), "downloads cleanup storage finished remove keep latest newest"),
             sec("new_podcasts", "ph-plus-circle", "settings.new_podcast_settings", Some("new_podcast_settings.description"), "defaults new podcasts subscribe auto download notifications silence"),
         ],
@@ -140,8 +141,17 @@ const PAGES: &[PageDef] = &[
         title: "settings.page_sharing",
         group: Group::Personal,
         sections: &[
-            sec("rss_feeds", "ph-wifi", "settings.enable_disable_rss_feeds", Some("rss_feeds.rss_feed_description"), "rss feed subscribe external app"),
+            sec("rss_feeds", "ph-rss", "settings.enable_disable_rss_feeds", Some("rss_feeds.rss_feed_description"), "rss feed subscribe external app"),
             sec("shared_links", "ph-share-network", "settings.shared_links", Some("shared_links.description"), "share link public episode"),
+        ],
+    },
+    PageDef {
+        id: "plugins",
+        icon: "ph-plugs-connected",
+        title: "plugins.title",
+        group: Group::Personal,
+        sections: &[
+            sec("plugins", "ph-plugs-connected", "plugins.title", Some("plugins.description"), "plugin token integration external program music assistant scope"),
         ],
     },
     PageDef {
@@ -202,6 +212,15 @@ const PAGES: &[PageDef] = &[
         ],
     },
     PageDef {
+        id: "plugin_access",
+        icon: "ph-plugs",
+        title: "plugins.admin_title",
+        group: Group::Server,
+        sections: &[
+            sec("plugin_access", "ph-plugs", "plugins.admin_title", Some("plugins.description"), "plugin token integration external program music assistant allow revoke"),
+        ],
+    },
+    PageDef {
         id: "email",
         icon: "ph-envelope",
         title: "settings.email_settings",
@@ -231,11 +250,12 @@ fn page_group(page: &PageDef, is_admin: bool) -> Group {
     }
 }
 
-fn page_visible(page: &PageDef, is_admin: bool, ai_available: bool) -> bool {
+fn page_visible(page: &PageDef, is_admin: bool, ai_available: bool, plugins_on: bool) -> bool {
     match (page.group, page.id) {
         (Group::Server, _) => is_admin,
         // Users only see AI when an admin has it on and the AI container is connected.
         (_, "ai") => is_admin || ai_available,
+        (_, "plugins") => plugins_on,
         // Settings of the desktop app itself.
         (_, "desktop") => crate::desktop::is_desktop(),
         _ => true,
@@ -263,7 +283,7 @@ fn podcast_index_section() -> Html {
     html! {
         <>
             if !search_on {
-                <p class="settings-row-desc px-6 pt-4">{ i18n.t("podcast_index_matching.search_off") }</p>
+                <p class="st-note">{ i18n.t("podcast_index_matching.search_off") }</p>
             }
             <setting_components::podcast_index_matching::PodcastIndexMatching />
         </>
@@ -279,7 +299,7 @@ fn section_body(id: &str, themes_trigger: &UseStateHandle<u32>) -> Html {
         "theme" => html! {
             <>
                 <theme_options::ThemeOptions refresh_trigger={**themes_trigger} />
-                <div class="px-6 pb-4"><theme_options::ArtAccentOption /></div>
+                <theme_options::ArtAccentOption />
             </>
         },
         "custom_themes" => {
@@ -291,6 +311,7 @@ fn section_body(id: &str, themes_trigger: &UseStateHandle<u32>) -> Html {
             }
         }
         "display" => html! { <start_page_options::StartPageOptions /> },
+        "navigation" => html! { <navigation_settings::NavigationSettings /> },
         "playback" => html! { <playback_settings::PlaybackSettings /> },
         "auto_delete" => html! { <auto_delete_settings::AutoDeleteSettings /> },
         "new_podcasts" => html! { <new_podcast_settings::NewPodcastSettings /> },
@@ -305,6 +326,8 @@ fn section_body(id: &str, themes_trigger: &UseStateHandle<u32>) -> Html {
         "feed_problems" => html! { <feed_problems::FeedProblemsSection /> },
         "trusted_networks" => html! { <trusted_networks::TrustedNetworksSection /> },
         "cast" => html! { <cast::CastSection /> },
+        "plugins" => html! { <plugins::PluginsSection /> },
+        "plugin_access" => html! { <plugins::PluginAdminSection /> },
         "podcast_index" => html! { <PodcastIndexSection /> },
         "podcast_sync" => html! { <nextcloud_options::SyncOptions /> },
         "import" => html! { <import_options::ImportOptions /> },
@@ -340,6 +363,8 @@ pub fn settings() -> Html {
     let server_name = post_state.auth_details.as_ref().map(|ud| ud.server_name.clone());
 
     let is_admin = use_state(|| false);
+    // Set once it's known which pages this user has.
+    let checked = use_state(|| false);
     let ai_available = use_state(|| false);
     let custom_themes_trigger = use_state(|| 0u32);
     let search = use_state(String::new);
@@ -348,6 +373,7 @@ pub fn settings() -> Html {
     {
         let is_admin = is_admin.clone();
         let ai_available = ai_available.clone();
+        let checked = checked.clone();
         use_effect_with(
             (api_key.clone(), user_id, server_name.clone()),
             move |_| {
@@ -368,6 +394,7 @@ pub fn settings() -> Html {
                                 });
                             }
                         }
+                        checked.set(true);
                     });
                 }
                 || ()
@@ -397,16 +424,21 @@ pub fn settings() -> Html {
         });
     }
 
+    let plugins_on = crate::components::context::use_server_features().plugins;
     let visible: Vec<&'static PageDef> = PAGES
         .iter()
-        .filter(|p| page_visible(p, *is_admin, *ai_available))
+        .filter(|p| page_visible(p, *is_admin, *ai_available, plugins_on))
         .collect();
     let requested = page_param
         .as_deref()
         .and_then(|id| visible.iter().copied().find(|p| p.id == id))
         .or_else(|| section_param.as_deref().and_then(page_of_section));
+    // A link to a page that may still turn out to be this user's: wait for that, not show another.
+    let pending = requested.is_none()
+        && !*checked
+        && page_param.as_deref().is_some_and(|id| PAGES.iter().any(|p| p.id == id));
     // On narrow screens the page list is its own screen until a page is picked.
-    let chosen = requested.is_some();
+    let chosen = requested.is_some() || pending;
     let active = requested.or_else(|| visible.first().copied());
 
     let search_text = search.trim().to_lowercase();
@@ -481,6 +513,8 @@ pub fn settings() -> Html {
         } else {
             html! { <>{ for hits }</> }
         }
+    } else if pending {
+        setting_components::ui::loading()
     } else if let Some(page) = active {
         let single = page.sections.len() == 1;
         let page_info = page.sections.first().filter(|_| single).and_then(|s| s.info).map(|k| i18n.t(k).to_string());
@@ -513,7 +547,7 @@ pub fn settings() -> Html {
                 <div class="settings-nav-label">{ label }</div>
                 { for pages.into_iter().map(|p| {
                     let id = p.id;
-                    let is_active = !searching && active.is_some_and(|a| a.id == id);
+                    let is_active = !searching && !pending && active.is_some_and(|a| a.id == id);
                     html! {
                         <button
                             class={classes!("settings-nav-item", is_active.then_some("is-active"))}

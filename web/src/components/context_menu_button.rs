@@ -4,7 +4,9 @@ use crate::desktop::DeviceDownloadItem;
 use crate::requests::episode::Episode;
 
 use crate::components::gen_funcs::format_error_message;
+use crate::components::plugin_ui::PluginMenuItems;
 use crate::components::remote_devices::device_label;
+use crate::requests::plugin_req::ActionTarget;
 use crate::requests::notify::toast_info;
 use crate::requests::now_playing::{play_on_device, NowPlayingState};
 use crate::requests::pod_req::{
@@ -189,6 +191,8 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
     });
     let dropdown_ref = use_node_ref();
     let button_ref = use_node_ref();
+    // How many items plugins add, which can arrive once the menu is open.
+    let plugin_items = use_state(|| 0usize);
 
     // Concrete auth values for collection actions
     let cm_server = server_name.clone().unwrap_or_default();
@@ -226,9 +230,8 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
         let ai_caps = ai_caps.clone();
         let server = cm_server.clone();
         let api_key = cm_api_key.clone();
-        let youtube = props.episode.is_youtube;
         use_effect_with(dropdown_open, move |open| {
-            if *open && !youtube && !server.is_empty() && !api_key.is_empty() {
+            if *open && !server.is_empty() && !api_key.is_empty() {
                 spawn_local(async move {
                     if let Ok(st) = call_get_ai_status_full(&server, &Some(api_key)).await {
                         ai_caps.set((st.transcription_ready, st.ad_detection_available));
@@ -292,7 +295,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
         let dropdown_state = dropdown_state.clone();
         let dropdown_ref = dropdown_ref.clone();
         let button_ref = button_ref.clone();
-        use_effect_with(dropdown_open, move |open| {
+        use_effect_with((dropdown_open, *plugin_items), move |(open, _)| {
             let mut listeners: Vec<EventListener> = Vec::new();
             if *open {
                 let reposition = {
@@ -1235,16 +1238,16 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
     let ai_items = {
         let ai_item = |label: String, started: String, err: String, ads: bool| {
             let (server, api_key) = (cm_server.clone(), cm_api_key.clone());
-            let (uid, ep_id) = (cm_user_id, props.episode.episodeid);
+            let (uid, ep_id, is_yt) = (cm_user_id, props.episode.episodeid, props.episode.is_youtube);
             html! {
                 <li class="dropdown-option" onclick={wrap_action(Callback::from(move |_: MouseEvent| {
                     let (server, api_key) = (server.clone(), Some(api_key.clone()));
                     let (started, err) = (started.clone(), err.clone());
                     spawn_local(async move {
                         let res = if ads {
-                            call_detect_ads(&server, &api_key, ep_id, uid, true, false).await
+                            call_detect_ads(&server, &api_key, ep_id, uid, true, false, is_yt).await
                         } else {
-                            call_transcribe_episode(&server, &api_key, ep_id, uid, false).await
+                            call_transcribe_episode(&server, &api_key, ep_id, uid, false, is_yt).await
                         };
                         Dispatch::<NotificationState>::global().reduce_mut(|s| match res {
                             Ok(_) => s.info_message = Some(started),
@@ -1376,6 +1379,19 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
         }
     };
 
+    let action_buttons = html! {
+        <>
+            { action_buttons }
+            if signed_in {
+                <PluginMenuItems
+                    target={ActionTarget::Episode { episode_id: props.episode.episodeid, is_youtube: props.episode.is_youtube }}
+                    on_done={close_dropdown.clone()}
+                    on_resize={let plugin_items = plugin_items.clone(); Callback::from(move |n| plugin_items.set(n))}
+                />
+            }
+        </>
+    };
+
     let block_row_activation = Callback::from(|e: MouseEvent| e.stop_propagation());
     let block_row_touch = Callback::from(|e: TouchEvent| e.stop_propagation());
 
@@ -1422,7 +1438,10 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
                     <i class="ph ph-dots-three"></i>
                 </button>
             }
-            { dropdown_html }
+            // In the body: a row that is pressed is scaled, which would move a fixed menu inside it.
+            if let Some(body) = window().and_then(|w| w.document()).and_then(|d| d.body()) {
+                { create_portal(dropdown_html, body.into()) }
+            }
         </div>
     }
 }

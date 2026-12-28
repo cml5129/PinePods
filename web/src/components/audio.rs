@@ -16,11 +16,10 @@ use crate::requests::pod_req::call_get_episode_id;
 use crate::requests::pod_req::FetchPodcasting2DataRequest;
 use crate::requests::pod_req::{
     call_check_episode_in_db, call_fetch_podcasting_2_data,
-    call_get_episode_skip_segments,
+    call_get_episode_skip_segments, skip_target,
     call_get_auto_play_next_status, call_get_next_playlist_episode, call_get_next_podcast_episode,
     call_get_play_episode_details, call_get_podcast_id_from_ep,
     call_get_queued_episodes,
-    call_increment_played,
     call_move_queue_episode_to_top,
     call_reorder_queue,
     call_update_episode_duration,
@@ -387,7 +386,7 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                     let api_key = api_key.clone(); // Clone to make it owned
                     let server_name = server_name.clone(); // Clone to make it owned
 
-                    // Fetch auto-skip segments (silence trim #727, ads #790, or a video's from
+                    // Fetch auto-skip segments (silence trim #727, ads #790, and a video's from
                     // SponsorBlock) for this episode,
                     // dropping the previous episode's first so its ranges never skip this one.
                     dispatch.reduce_mut(|state| {
@@ -635,27 +634,18 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                             .as_ref()
                             .map_or(true, |a| a.fits(duration, playing_server_copy));
                     if let Some(segments) = live_state.skip_segments.as_ref().filter(|_| !hls::playing_live()) {
-                        if let Some(seg) = segments.iter().find(|s| {
-                            let applies = match s.kind.as_str() {
-                                "silence" => true,
-                                "ad" => ads_fit && matches!(s.status.as_deref(), Some("active") | Some("confirmed")),
-                                _ => false,
-                            };
-                            applies
-                                && time_in_seconds >= s.start_time
-                                && time_in_seconds < s.end_time - 0.25
-                        }) {
+                        if let Some((end, is_ad)) = skip_target(segments, time_in_seconds, ads_fit) {
                             if let Some(media_element) = live_state.media_element.as_ref() {
-                                media_element.set_current_time(seg.end_time);
+                                media_element.set_current_time(end);
                             } else if let Some(audio_element) = live_state.audio_element.as_ref() {
-                                audio_element.set_current_time(seg.end_time);
+                                audio_element.set_current_time(end);
                             }
-                            let kind = if seg.kind == "ad" {
+                            let kind = if is_ad {
                                 crate::components::progress::Skipped::Ad
                             } else {
                                 crate::components::progress::Skipped::Silence
                             };
-                            crate::components::progress::skipped(kind, seg.end_time - time_in_seconds);
+                            crate::components::progress::skipped(kind, end - time_in_seconds);
                         }
                     }
 
@@ -2044,24 +2034,7 @@ fn play_episode(
             }
         });
 
-        let increment_server_name = server_name.clone();
-        let increment_api_key = api_key.clone();
-        let increment_user_id = user_id.clone();
-        spawn_local(async move {
-            let add_history_future = call_increment_played(
-                &increment_server_name,
-                &increment_api_key,
-                increment_user_id,
-            );
-            match add_history_future.await {
-                Ok(_) => {
-                    // web_sys::console::log_1(&"Successfully incremented playcount".into());
-                }
-                Err(_e) => {
-                    web_sys::console::log_1(&format!("Failed to increment: {:?}", _e).into());
-                }
-            }
-        });
+        crate::components::progress::count_play_once_started();
 
         // Determine the source URL. Prefer the server download endpoint whenever the
         // episode is downloaded to the server — regardless of which UI context started
@@ -2141,7 +2114,9 @@ fn play_episode(
                         .await
                         {
                             Ok((playback_speed, start_skip, end_skip, _playback_speed_customized)) => {
-                                let start = match crate::components::progress::take_start(episode.episodeid, episode.is_youtube) {
+                                let asked = crate::components::progress::take_start(episode.episodeid, episode.is_youtube);
+                                let left_off = asked.is_none();
+                                let start = match asked {
                                     Some(asked) => asked,
                                     // Where the user left off, on whichever device that was.
                                     None => crate::components::progress::resume_position(
@@ -2157,6 +2132,7 @@ fn play_episode(
                                     .max(start_skip as f64),
                                 };
                                 let start_pos_sec = if hls::is_live(&src) { 0.0 } else { start };
+                                crate::components::recap::started(episode.episodeid, episode.is_youtube, start_pos_sec, left_off);
                                 let end_pos_sec = end_skip as f64;
 
                                 let dispatch_for_media = audio_dispatch_for_duration.clone();
@@ -2321,6 +2297,7 @@ pub fn on_play_click_offline(
             episode_info_for_closure.episodeduration as f64,
         );
         let episode_is_youtube_for_wasm = episode.is_youtube.clone();
+        crate::components::recap::started(episode_info_for_closure.episodeid, episode.is_youtube, listen_duration_for_closure, true);
 
         let episode = episode.clone();
         wasm_bindgen_futures::spawn_local(async move {

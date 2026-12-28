@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use tracing::{debug, info, warn};
 
+use crate::services::media::MediaRef;
 use crate::{
     error::AppError,
     handlers::{extract_api_key, validate_api_key, require_valid_api_key, check_user_access, require_episode_owner},
@@ -810,8 +811,9 @@ pub async fn queue_episode(
 
     // Queue the episode
     let added = state.db_pool.queue_episode(request.episode_id, request.user_id, request.is_youtube, placement).await?;
-    if added && !request.is_youtube {
-        crate::services::auto_processing::episodes_queued(&state.task_spawner, vec![request.episode_id], request.user_id, Vec::new());
+    if added {
+        let media = MediaRef::new(request.episode_id, request.is_youtube);
+        crate::services::auto_processing::episodes_queued(&state.task_spawner, vec![media], request.user_id, Vec::new());
     }
 
     let message = if request.is_youtube {
@@ -860,8 +862,9 @@ pub async fn queue_episode_to_top(
     let added = state.db_pool
         .move_queue_episode_to_top(request.episode_id, request.user_id, request.is_youtube)
         .await?;
-    if added && !request.is_youtube {
-        crate::services::auto_processing::episodes_queued(&state.task_spawner, vec![request.episode_id], request.user_id, Vec::new());
+    if added {
+        let media = MediaRef::new(request.episode_id, request.is_youtube);
+        crate::services::auto_processing::episodes_queued(&state.task_spawner, vec![media], request.user_id, Vec::new());
     }
 
     Ok(Json(crate::models::QueueResponse {
@@ -1924,7 +1927,7 @@ pub async fn fetch_podcasting_2_data(
     require_episode_owner(&state, user_id, episode_id, false).await?;
     
     // Call the database method to fetch podcasting 2.0 data
-    let data = state.db_pool.fetch_podcasting_2_data(episode_id, user_id).await?;
+    let data = crate::services::chapters::podcasting_2_data(&state, user_id, episode_id).await?;
     
     Ok(Json(data))
 }
@@ -2961,7 +2964,8 @@ pub async fn fetch_transcript(
 
     // Internal AI transcript (#726): resolve from the DB and return as SRT so it renders through
     // the same transcript UI as feed transcripts. URL form: pinepods-internal://transcript/<id>
-    if let Some(rest) = request.url.strip_prefix("pinepods-internal://transcript/") {
+    // (`youtube/<id>` for a video's, `upload/<id>` for the user's own.)
+    if let Some(rest) = request.url.strip_prefix(crate::services::media::INTERNAL_TRANSCRIPT_PREFIX) {
         // A transcript the user uploaded: SRT, or plain text without times.
         if let Some(episode_id) = rest.strip_prefix("upload/").and_then(|id| id.parse::<i32>().ok()) {
             let user_id = _state.db_pool.get_user_id_from_api_key(&api_key).await?;
@@ -2971,10 +2975,10 @@ pub async fn fetch_transcript(
                 None => serde_json::json!({ "success": false, "error": "No transcript available" }),
             }));
         }
-        if let Ok(episode_id) = rest.parse::<i32>() {
+        if let Some(media) = MediaRef::from_transcript_url(&request.url) {
             let user_id = _state.db_pool.get_user_id_from_api_key(&api_key).await?;
-            require_episode_owner(&_state, user_id, episode_id, false).await?;
-            return match crate::services::transcription::get_episode_transcript_srt(&_state.db_pool, episode_id).await {
+            require_episode_owner(&_state, user_id, media.id(), media.is_video()).await?;
+            return match crate::services::transcription::get_episode_transcript_srt(&_state.db_pool, media).await {
                 Ok(Some(srt)) => Ok(Json(serde_json::json!({ "success": true, "content": srt }))),
                 Ok(None) => Ok(Json(serde_json::json!({ "success": false, "error": "No transcript available" }))),
                 Err(e) => Ok(Json(serde_json::json!({ "success": false, "error": e }))),
@@ -3596,11 +3600,13 @@ pub struct StreamQuery {
     path = "/stream/{episode_id}",
     tag = "podcasts",
     summary = "Stream episode",
+    description = "Sends the episode's file on the server. Without one, a podcast episode is fetched from its host and passed on.",
     params(StreamQuery, ("episode_id" = i32, Path)),
     security(("api_key" = [])),
     responses(
         (status = 200, description = "Audio/media stream", content_type = "application/octet-stream"),
         (status = 401, description = "Invalid or missing API key"),
+        (status = 404, description = "No such episode, or its audio is neither on the server nor with its host"),
     ),
 )]
 pub async fn stream_episode(
@@ -3622,6 +3628,12 @@ pub async fn stream_episode(
         info!("Looking up regular episode file path");
         state.db_pool.get_download_location(episode_id, query.user_id).await?
     };
+    if let Some(path) = &file_path {
+        if !tokio::fs::metadata(path).await.is_ok_and(|m| m.is_file()) {
+            warn!("Downloaded file {} is missing. Is the downloads folder mounted?", path);
+            file_path = None;
+        }
+    }
 
     // Fall back to local-media episodes, which are not recorded in DownloadedEpisodes.
     // Their episode URL is a local:// pseudo-URL pointing under /opt/pinepods/local-media.
@@ -3632,6 +3644,14 @@ pub async fn stream_episode(
                 let resolved = crate::handlers::local_podcast::validate_local_media_path(raw)?;
                 info!("Resolved local-media episode to: {}", resolved.display());
                 file_path = Some(resolved.to_string_lossy().to_string());
+            } else {
+                // A player can still think the episode is downloaded: send it from its host.
+                let (feed_url, username, password) =
+                    crate::services::highlight_audio::feed_login(&state.db_pool, query.user_id, episode_id).await?;
+                let login = crate::services::http::feed_credentials_for(&url, &feed_url, username.as_deref(), password.as_deref())
+                    .map(|(user, password)| (user.to_string(), password.to_string()));
+                let video = state.db_pool.episode_is_video(episode_id).await?;
+                return super::media_stream::serve_remote_episode(&url, login.as_ref(), video, method, &headers).await;
             }
         }
     }
@@ -3648,7 +3668,7 @@ pub async fn stream_episode(
         
         super::media_stream::serve_episode_file(&path, method, &headers).await
     } else {
-        Err(AppError::not_found("Episode not found or not downloaded"))
+        Err(AppError::not_found("Episode not found, or its file is missing"))
     }
 }
 
@@ -3749,16 +3769,54 @@ pub async fn stream_transcript(
 ) -> Result<axum::response::Response, AppError> {
     use crate::services::transcription::{export_episode_transcript, TranscriptFormat};
     authorize_stream_key(&state, &query, episode_id).await?;
-    if query.source_type.as_deref() == Some("youtube") {
-        return Err(AppError::not_found("This episode has no finished transcript."));
-    }
-    crate::handlers::require_episode_owner(&state, query.user_id, episode_id, false).await?;
-    let body = export_episode_transcript(&state.db_pool, episode_id, TranscriptFormat::Srt)
+    let is_youtube = query.source_type.as_deref() == Some("youtube");
+    crate::handlers::require_episode_owner(&state, query.user_id, episode_id, is_youtube).await?;
+    let media = MediaRef::new(episode_id, is_youtube);
+    let body = export_episode_transcript(&state.db_pool, media, TranscriptFormat::Srt)
         .await
         .map_err(|e| AppError::internal(&e))?
         .ok_or_else(|| AppError::not_found("This episode has no finished transcript."))?;
     axum::response::Response::builder()
         .header(axum::http::header::CONTENT_TYPE, TranscriptFormat::Srt.content_type())
+        .body(axum::body::Body::from(body))
+        .map_err(|e| AppError::internal(&format!("Failed to build response: {}", e)))
+}
+
+/// An episode's chapters as Podcasting 2.0 JSON, authorised like `/stream/{episode_id}` so podcast
+/// apps reading a Pinepods RSS feed can fetch them.
+#[utoipa::path(
+    get,
+    path = "/stream_chapters/{episode_id}",
+    tag = "podcasts",
+    summary = "Chapters as Podcasting 2.0 JSON, authorised by an RSS or API key",
+    description = "Those written in the podcast's feed, found in the audio file or made from the transcript.",
+    params(StreamQuery, ("episode_id" = i32, Path)),
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "The chapters", content_type = "application/json+chapters"),
+        (status = 401, description = "Invalid or missing key"),
+        (status = 404, description = "No chapters for this episode"),
+    ),
+)]
+pub async fn stream_chapters(
+    State(state): State<crate::AppState>,
+    Path(episode_id): Path<i32>,
+    Query(query): Query<StreamQuery>,
+) -> Result<axum::response::Response, AppError> {
+    let none = || AppError::not_found("This episode has no chapters.");
+    authorize_stream_key(&state, &query, episode_id).await?;
+    if query.source_type.as_deref() == Some("youtube") {
+        return Err(none());
+    }
+    crate::handlers::require_episode_owner(&state, query.user_id, episode_id, false).await?;
+    let mut chapters = crate::services::people::store::episode_extras(&state.db_pool, episode_id).await?.inline_chapters;
+    if chapters.is_empty() {
+        let (_, stored) = crate::services::chapters::stored(&state, query.user_id, episode_id).await?.ok_or_else(none)?;
+        chapters = stored.iter().map(serde_json::to_value).collect::<Result<_, _>>()?;
+    }
+    let body = serde_json::json!({ "version": "1.2.0", "chapters": chapters }).to_string();
+    axum::response::Response::builder()
+        .header(axum::http::header::CONTENT_TYPE, "application/json+chapters")
         .body(axum::body::Body::from(body))
         .map_err(|e| AppError::internal(&format!("Failed to build response: {}", e)))
 }

@@ -113,6 +113,16 @@ impl Deref for Translations {
     }
 }
 
+/// The chosen language's strings, for code outside components.
+pub fn current() -> I18n {
+    stored_language().and_then(|language| I18n::loaded(&language)).unwrap_or_else(I18n::english)
+}
+
+#[cfg(test)]
+pub(crate) fn english_for_tests() -> I18n {
+    I18n::english()
+}
+
 #[derive(Properties, PartialEq)]
 pub struct TranslationProviderProps {
     pub children: Html,
