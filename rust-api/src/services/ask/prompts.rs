@@ -69,6 +69,8 @@ time is one chapter.\n\
 - \"title\": 2 to 7 words that name the subject, as in a table of contents, in the language of the transcript. Concrete: \
 \"Why sourdough needs steam\", not \"Discussion\" or \"The hosts talk about bread\". No numbers or times in front, and not the word \"chapter\". Every title is different.\n\
 - \"line\": the number of the first line of the chapter.\n\
+- On a radio, comedy or talk show, every call, bit, game, interview and news story is a subject of its own, however \
+short. Name it by what happens in it: \"Caller sells a haunted couch\", not \"Listener call\".\n\
 - Adverts, sponsor messages and small talk don't get a chapter.\n\
 - Use only what the transcript says.\n\
 - Reply with JSON only: {\"chapters\": [{\"title\": \"...\", \"line\": 1}]}";

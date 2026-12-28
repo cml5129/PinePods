@@ -195,6 +195,9 @@ fn chat_request(llm: &LlmSpec, system: &str, user: &str, max_tokens: usize) -> R
             // newer name.
             let tokens = if is_openai_chat(&url) { "max_completion_tokens" } else { "max_tokens" };
             payload[tokens] = json!(max_tokens);
+            if let Some(effort) = reasoning_effort(std::env::var("AI_LLM_REASONING_EFFORT").ok()) {
+                payload["reasoning_effort"] = json!(effort);
+            }
             Ok((url, payload))
         }
         "anthropic" => {
@@ -216,6 +219,12 @@ fn chat_request(llm: &LlmSpec, system: &str, user: &str, max_tokens: usize) -> R
         }
         other => Err(format!("LLM backend '{}' is not a remote backend", other)),
     }
+}
+
+/// How long a reasoning model may think, where the server knows the field: `none` makes Ollama's
+/// answer right away. Not sent unless set, as other servers may refuse it.
+fn reasoning_effort(value: Option<String>) -> Option<String> {
+    value.map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty())
 }
 
 /// OpenAI's own Chat Completions endpoint, not another OpenAI-compatible server.
@@ -651,6 +660,15 @@ mod tests {
             assert!(err.contains("400"), "{err}");
             assert_eq!(seen.lock().unwrap().len(), 1, "{param} {openai}");
         }
+    }
+
+    #[test]
+    fn a_reasoning_effort_is_only_sent_when_set() {
+        assert_eq!(reasoning_effort(Some(" None ".into())).as_deref(), Some("none"));
+        assert_eq!(reasoning_effort(Some(" ".into())), None);
+        assert_eq!(reasoning_effort(None), None);
+        let (_, payload) = chat_request(&spec("remote", "http://x/v1"), "s", "u", 10).unwrap();
+        assert!(payload.get("reasoning_effort").is_none());
     }
 
     #[test]

@@ -23,7 +23,7 @@ use crate::AppState;
 const MAX_PARTS: usize = 20;
 /// At most one chapter per this many seconds, within these limits.
 const SECONDS_PER_CHAPTER: f64 = 180.0;
-const CHAPTERS: (usize, usize) = (3, 20);
+const CHAPTERS: (usize, usize) = (3, 40);
 /// Transcripts older than this aren't divided unasked, so turning that on doesn't start on
 /// everything there is.
 const DUE_DAYS: i64 = 2;
@@ -267,7 +267,7 @@ mod tests {
 
     #[test]
     fn long_episodes_get_more_chapters_up_to_a_limit() {
-        assert_eq!([300.0, 1800.0, 30_000.0].map(most_chapters), [3, 10, 20]);
+        assert_eq!([300.0, 1800.0, 5400.0, 30_000.0].map(most_chapters), [3, 10, 30, 40]);
         assert_eq!(starts(&fewest_gaps(found(&[0.0, 500.0, 600.0, 1500.0]), 3)), [0.0, 500.0, 1500.0]);
     }
 }

@@ -95,12 +95,14 @@ async fn long_episodes_are_divided_in_parts() {
     assert_eq!((all[0], all[19]), ((0, "Part0"), (7600, "Part76")), "to the very end");
 
     // More than an episode this long should have: the ones left are spread out.
-    let lines: Vec<String> = (0..80).map(|i| if i % 2 == 0 { format!("chapter Part{i}") } else { "filler".into() }).collect();
+    let lines: Vec<String> = (0..100).map(|i| format!("chapter Part{i}")).collect();
     let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
     exec(&s.app, &format!(r#"DELETE FROM "EpisodeTranscripts" WHERE EpisodeID = {}"#, s.episodes[2])).await;
     add_transcript(&s.app, s.episodes[2], "generated", &lines).await;
     let made = make(&s.app, &s.user, s.episodes[2], false).await;
-    assert_eq!(titles(&made), all, "{made:#}");
+    let all = titles(&made);
+    assert_eq!(all.len(), 40, "{made:#}");
+    assert!(all.windows(2).all(|w| w[1].0 - w[0].0 <= 400) && all[39].0 >= 9000, "{made:#}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
