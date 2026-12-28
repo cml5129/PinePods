@@ -12,6 +12,16 @@ import 'package:pinepods_mobile/services/global_services.dart';
 /// server says something else.
 typedef ClipSource = ({String url, bool isLocal, String? mimeType});
 
+/// Clips being played one after another.
+class _List {
+  final List<ListeningNote> rest;
+  final AudioPlayerService player;
+  final VoidCallback? onSkipped;
+  bool skipped = false;
+
+  _List(this.rest, this.player, this.onSkipped);
+}
+
 /// Plays just the stretch of a clip, in a small native player of its own. The episode in the big
 /// player pauses meanwhile and carries on afterwards, at the position it had.
 class ClipPreview extends ChangeNotifier {
@@ -37,12 +47,49 @@ class ClipPreview extends ChangeNotifier {
   double get position => _position;
   double _position = 0;
 
+  /// What's left of the clips played straight through; null when it's just the one.
+  _List? _list;
+  bool get playingAll => _list != null;
+
   double? positionOf(ListeningNote clip) => clip.clientId == _playing ? _position : null;
 
   static bool _isOn(AudioState? state) =>
       state == AudioState.playing || state == AudioState.buffering || state == AudioState.starting;
 
   Future<void> play(ListeningNote clip, double start, double end, AudioPlayerService player,
+      {VoidCallback? onFailed}) {
+    _list = null;
+    return _start(clip, start, end, player, onFailed: onFailed);
+  }
+
+  /// Play [clips] one after another. Those that can't be played are passed over, which
+  /// [onSkipped] hears about once, at the end.
+  Future<void> playAll(List<ListeningNote> clips, AudioPlayerService player, {VoidCallback? onSkipped}) {
+    _list = _List([for (final c in clips) if (c.available && c.isHighlight) c], player, onSkipped);
+    return next();
+  }
+
+  /// On to the next clip of the list, or stop after the last.
+  Future<void> next() async {
+    final list = _list;
+    if (list == null) return;
+    if (list.rest.isNotEmpty) {
+      final clip = list.rest.removeAt(0);
+      return _start(clip, clip.start!, clip.end!, list.player);
+    }
+    await stop();
+    if (list.skipped) list.onSkipped?.call();
+  }
+
+  /// The clip is over, or can't be played.
+  Future<void> _done({bool failed = false}) async {
+    final list = _list;
+    if (list == null) return _end(failed: failed);
+    list.skipped |= failed;
+    await next();
+  }
+
+  Future<void> _start(ListeningNote clip, double start, double end, AudioPlayerService player,
       {VoidCallback? onFailed}) async {
     // The episode stays paused from one clip to the next.
     await _stop(resume: false);
@@ -54,7 +101,7 @@ class ClipPreview extends ChangeNotifier {
     try {
       final source = await _sourceOf(clip, player);
       if (run != _run) return;
-      if (source == null) return await _end(failed: true);
+      if (source == null) return await _done(failed: true);
       if (_isOn(player.playingState?.valueOrNull)) {
         _paused = player;
         await player.pause();
@@ -78,11 +125,14 @@ class ClipPreview extends ChangeNotifier {
         'end': end,
       });
     } catch (_) {
-      if (run == _run) await _end(failed: true);
+      if (run == _run) await _done(failed: true);
     }
   }
 
-  Future<void> stop() => _stop();
+  Future<void> stop() {
+    _list = null;
+    return _stop();
+  }
 
   Future<void> _stop({bool resume = true}) async {
     if (_playing == null) return;
@@ -111,13 +161,14 @@ class ClipPreview extends ChangeNotifier {
         _position = (call.arguments as num).toDouble();
         notifyListeners();
       case 'ended':
-        await _end();
+        await _done();
       case 'interrupted':
         // Headphones pulled out, a call or another app: the episode stays quiet too.
         _paused = null;
+        _list = null;
         await _end();
       case 'failed':
-        await _end(failed: true);
+        await _done(failed: true);
     }
   }
 

@@ -33,6 +33,8 @@ impl NoteTarget {
 #[serde(default)]
 pub struct Note {
     pub note_id: i32,
+    /// Chosen by the app that made it.
+    pub client_id: String,
     /// `episode`, `video` or `podcast`.
     pub item: String,
     pub episode_id: Option<i32>,
@@ -239,6 +241,16 @@ pub async fn call_add_clip(server: &str, api_key: &str, client_id: &str, target:
     let body = serde_json::json!({
         "client_id": client_id, "episode_id": episode_id, "is_youtube": is_youtube,
         "start": start, "end": end, "clip": true, "snap": snap,
+    });
+    json(Request::post(&format!("{server}/api/data/notes")).header("Api-Key", api_key).json(&body)?).await
+}
+
+/// Keep a whole chapter as a clip. Saving it again gives the one there is.
+pub async fn call_add_segment(server: &str, api_key: &str, client_id: &str, target: NoteTarget, start: f64, end: f64, title: &str) -> Result<Note, Error> {
+    let (episode_id, _, is_youtube) = target.ids();
+    let body = serde_json::json!({
+        "client_id": client_id, "episode_id": episode_id, "is_youtube": is_youtube,
+        "start": start, "end": end, "clip": true, "title": title,
     });
     json(Request::post(&format!("{server}/api/data/notes")).header("Api-Key", api_key).json(&body)?).await
 }

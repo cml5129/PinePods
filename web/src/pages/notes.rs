@@ -2,7 +2,7 @@
 
 use crate::components::app_drawer::App_drawer;
 use crate::components::audio_player_bar::AudioPlayerBar;
-use crate::components::clips::ClipRow;
+use crate::components::clips::{ClipRow, PlayAll};
 use crate::components::context::NotificationState;
 use crate::components::gen_components::{empty_message, FallbackImage, Search_nav, UseScrollToTop, DEFAULT_EPISODE_ART};
 use crate::components::gen_funcs::save_bytes;
@@ -217,7 +217,7 @@ pub fn notes() -> Html {
                 if page.clips {
                     <div class="cl-tabs" role="tablist">
                         { tab(false, i18n.t("clips.all_notes"), "ph-note-pencil") }
-                        { tab(true, i18n.t("clips.clips"), "ph-scissors") }
+                        { tab(true, i18n.t("clips.clips"), "ph-trophy") }
                     </div>
                 }
                 <div class="ln-search">
@@ -238,6 +238,7 @@ pub fn notes() -> Html {
                 }
             } else {
                 if *clips {
+                    <PlayAll search={(*search).clone()} />
                     <ul class="cl-list">
                         { for page.notes.iter().map(|note| html! { <ClipRow key={note.note_id} note={note.clone()} /> }) }
                     </ul>

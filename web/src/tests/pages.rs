@@ -1537,14 +1537,79 @@ async fn clips_have_a_tab_of_their_own() {
     answer_api_with(clip_answer(false));
     sign_in();
     let (root, app) = render(Page::Notes).await;
-    text_once_shown(&root, &["All notes", "Clips"]).await;
+    text_once_shown(&root, &["All notes", "Hall of fame"]).await;
     let tab = root.query_selector(".cl-tabs .cl-chip:nth-child(2)").unwrap().expect("a clips tab");
     tab.dyn_into::<web_sys::HtmlElement>().unwrap().click();
-    let shown = text_once_shown(&root, &["The best bit", "A Clipped Episode · Clipped Show"]).await;
+    let shown = text_once_shown(&root, &["Play all", "The best bit", "A Clipped Episode · Clipped Show"]).await;
     close(root, app);
     sign_out();
     assert_shows(&shown, "The best bit");
     assert_shows(&shown, "1:05 – 1:35");
+}
+
+/// Ten seconds of silence. Where the browser won't play it before anyone presses a button, it's
+/// moved along by hand.
+const SILENCE: &str = r#"(() => {
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+        return play.call(this).catch(() => {
+            clearInterval(this.clock);
+            this.clock = setInterval(() => { this.currentTime += 0.05; }, 50);
+        });
+    };
+    window.__ownPlay = play;
+    const samples = 80000, view = new DataView(new ArrayBuffer(44 + samples));
+    const word = (at, text) => [...text].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+    word(0, 'RIFF'); view.setUint32(4, 36 + samples, true); word(8, 'WAVEfmt '); view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, 8000, true);
+    view.setUint32(28, 8000, true); view.setUint16(32, 1, true); view.setUint16(34, 8, true);
+    word(36, 'data'); view.setUint32(40, samples, true);
+    for (let i = 0; i < samples; i++) view.setUint8(44 + i, 128);
+    return URL.createObjectURL(new Blob([view.buffer], { type: 'audio/wav' }));
+})()"#;
+
+#[wasm_bindgen_test]
+async fn the_hall_of_fame_plays_straight_through() {
+    let audio = js_sys::eval(SILENCE).unwrap().as_string().unwrap();
+    let clip = |id: i32, start: f64, available: bool| json!({
+        "note_id": id, "client_id": format!("c{id}"), "item": "episode", "episode_id": 11, "podcast_id": 3,
+        "start": start, "end": start + 0.6, "text": "", "episode_title": "An Episode", "podcast_name": "A Show",
+        "created_at": 1, "available": available, "title": format!("Clip {id}")
+    });
+    answer_api_with(json!({
+        "/api/data/notes": { "clips": true, "total": 3, "notes": [clip(1, 0.0, true), clip(2, 2.0, false), clip(3, 5.0, true)] },
+        "/api/data/get_episode_metadata": { "episode": {
+            "episodeid": 11, "podcastid": 3, "podcastname": "A Show", "episodetitle": "An Episode",
+            "episodedescription": "", "episodepubdate": "2026-12-01T08:00:00", "episodeurl": audio, "episodeduration": 10
+        } },
+    }));
+    sign_in();
+    let (root, app) = render(Page::Notes).await;
+    text_once_shown(&root, &["Hall of fame"]).await;
+    click(&root, ".cl-tabs .cl-chip", "Hall of fame").await;
+    text_once_shown(&root, &["Play all", "Clip 3"]).await;
+    click(&root, ".cl-play-all button", "Play all").await;
+    let mut heard = Vec::new();
+    let mut buttons = String::new();
+    for _ in 0..200 {
+        if let Some(row) = root.query_selector(".cl-row:has(.cl-row-progress) .cl-row-title").unwrap() {
+            let title = text(&row);
+            if heard.last() != Some(&title) {
+                heard.push(title);
+            }
+            buttons = text(&root.query_selector(".cl-play-all").unwrap().unwrap());
+        } else if heard.len() == 2 && text(&root).contains("Play all") {
+            break;
+        }
+        TimeoutFuture::new(50).await;
+    }
+    let after = text(&root);
+    close(root, app);
+    sign_out();
+    js_sys::eval("HTMLMediaElement.prototype.play = window.__ownPlay").unwrap();
+    assert_eq!(heard, ["Clip 1", "Clip 3"], "the one that's gone is passed over");
+    assert!(buttons.contains("Stop") && buttons.contains("Next"), "{buttons}");
+    assert_shows(&after, "Play all");
 }
 
 /// Links of clips are managed next to those of whole episodes.
@@ -1607,7 +1672,7 @@ async fn a_server_without_clips_shows_no_tab() {
         &["No notes yet"],
     )
     .await;
-    assert!(!shown.contains("Clips"), "{shown}");
+    assert!(!shown.contains("Hall of fame"), "{shown}");
 }
 
 #[wasm_bindgen_test]
@@ -2370,6 +2435,11 @@ async fn a_reloaded_episode_page_waits_for_the_sign_in() {
 
 /// The page of an episode with a description, that can have a summary and chapters made.
 async fn episode_page(phone: bool, podcasting_2: Value) -> (web_sys::Element, impl FnOnce()) {
+    episode_page_with(phone, podcasting_2, json!([])).await
+}
+
+/// The same, with notes on the episode.
+async fn episode_page_with(phone: bool, podcasting_2: Value, notes: Value) -> (web_sys::Element, impl FnOnce()) {
     let history = web_sys::window().unwrap().history().unwrap();
     let before = web_sys::window().unwrap().location().href().unwrap();
     history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/episode?episode_id=11")).unwrap();
@@ -2381,6 +2451,7 @@ async fn episode_page(phone: bool, podcasting_2: Value) -> (web_sys::Element, im
         } },
         "/api/data/check_episode_in_db/2": { "episode_in_db": true },
         "/api/data/people/episode/11": [],
+        "/api/data/notes": { "notes": notes, "total": 1, "clips": true },
         "/api/data/fetch_podcasting_2_data": podcasting_2,
     })));
     sign_in();
@@ -2425,6 +2496,29 @@ async fn on_a_phone_the_description_comes_first_and_the_rest_is_in_tabs() {
     assert!(!listed.contains("All about rye"), "{listed}");
     assert_shows(&summary, "Summarise");
     assert_shows(&people, "on this episode?");
+}
+
+#[wasm_bindgen_test]
+async fn a_whole_chapter_can_be_saved_to_the_hall_of_fame() {
+    let chapters = json!([{ "startTime": 0, "title": "Hello" }, { "startTime": 200, "title": "Sourdough" }]);
+    let podcasting_2 = json!({ "chapters": chapters, "transcripts": [], "people": [] });
+    let (root, close) = episode_page_with(true, podcasting_2, json!([{
+        "note_id": 5, "client_id": "seg-e11-0", "item": "episode", "episode_id": 11, "start": 0.0, "end": 200.0,
+        "text": "", "title": "Hello", "available": true
+    }])).await;
+    text_once_shown(&root, &["All about rye", "Chapters"]).await;
+    click(&root, ".ep-tab", "Chapters").await;
+    text_once_shown(&root, &["Sourdough"]).await;
+    let count = |selector: &str| root.query_selector_all(selector).unwrap().length();
+    let shown = (count(".ep-chapter-save"), count(".ep-chapter-save.is-on"));
+    let unsaved = root.query_selector("[aria-label='Save to hall of fame: Sourdough']").unwrap().expect("a button to save it");
+    let before = api_calls("/api/data/notes");
+    unsaved.unchecked_into::<web_sys::HtmlElement>().click();
+    TimeoutFuture::new(300).await;
+    let after = api_calls("/api/data/notes");
+    close();
+    assert_eq!(shown, (2, 1), "a button each, and one saved before");
+    assert_eq!(after - before, 2, "saved, then the episode's notes read again");
 }
 
 #[wasm_bindgen_test]

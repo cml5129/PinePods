@@ -100,6 +100,70 @@ void main() {
     verify(() => player.play()).called(1);
   });
 
+  group('clips one after another', () {
+    ListeningNote clipOf(String id, double start, {bool available = true}) => ListeningNote(
+        clientId: id, item: NoteItem.episode, episodeId: 3, start: start, end: start + 5, title: id, available: available);
+
+    List<Object?> starts() => [for (final c in calls) if (c.method == 'play') (c.arguments as Map)['start']];
+
+    test('play straight through, and then the episode goes on', () async {
+      final p = preview();
+      await p.playAll([clipOf('a', 10), clipOf('gone', 20, available: false), clipOf('b', 30)], player);
+      expect((p.playing, p.playingAll), ('a', true));
+      await native('ended');
+      await pumpEventQueue();
+      expect(p.playing, 'b');
+      expect(starts(), [10.0, 30.0]);
+      verifyNever(() => player.play());
+
+      await native('ended');
+      await pumpEventQueue();
+      expect((p.playing, p.playingAll), (null, false));
+      verify(() => player.pause()).called(1);
+      verify(() => player.play()).called(1);
+    });
+
+    test('can be skipped and stopped', () async {
+      final p = preview();
+      await p.playAll([clipOf('a', 10), clipOf('b', 30), clipOf('c', 50)], player);
+      await p.next();
+      expect(p.playing, 'b');
+      await p.stop();
+      await pumpEventQueue();
+      expect((p.playing, p.playingAll), (null, false));
+      expect(starts(), [10.0, 30.0]);
+      verify(() => player.play()).called(1);
+    });
+
+    test('pass over what cannot be played, and say so once', () async {
+      var skipped = 0;
+      final p = ClipPreview(
+          source: (clip, _) async => clip.clientId == 'b' ? (url: 'https://a.test/e.mp3', isLocal: false, mimeType: null) : null);
+      await p.playAll([clipOf('a', 10), clipOf('b', 30), clipOf('c', 50)], player, onSkipped: () => skipped++);
+      expect(p.playing, 'b');
+      expect(skipped, 0);
+      await native('ended');
+      await pumpEventQueue();
+      expect((p.playing, skipped), (null, 1));
+      expect(starts(), [30.0]);
+      verify(() => player.play()).called(1);
+    });
+
+    test('end when headphones are pulled out or another clip is picked', () async {
+      final p = preview();
+      await p.playAll([clipOf('a', 10), clipOf('b', 30)], player);
+      await native('interrupted');
+      await pumpEventQueue();
+      expect((p.playing, p.playingAll), (null, false));
+
+      await p.playAll([clipOf('a', 10), clipOf('b', 30)], player);
+      await p.play(clip, 10, 20, player);
+      await native('ended');
+      await pumpEventQueue();
+      expect(p.playing, isNull);
+    });
+  });
+
   test('says when a clip cannot be played', () async {
     var failed = 0;
     await preview(source: null).play(clip, 10, 20, player, onFailed: () => failed++);

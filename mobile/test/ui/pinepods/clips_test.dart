@@ -113,4 +113,18 @@ void main() {
     await open(tester, ClipTile(clip: clip(available: false)));
     expect(find.byTooltip('Share clip'), findsNothing);
   });
+
+  test('a segment is known by its episode and start, as on the web', () {
+    expect(segmentId(const NoteTarget.episode(7), 65.4), 'seg-e7-65');
+    expect(segmentId(const NoteTarget.episode(7, isYoutube: true), 65), 'seg-v7-65');
+  });
+
+  testWidgets('a segment too long for a link says so', (tester) async {
+    const segment = ListeningNote(
+        id: 1, clientId: 'seg-e3-0', item: NoteItem.episode, episodeId: 3, start: 0, end: 1500, title: 'Mailbag');
+    await open(tester, const ClipShareSheet(clip: segment));
+    expect(find.textContaining('up to 10 minutes'), findsOneWidget);
+    expect(find.text('Create link'), findsNothing);
+    expect(find.text('Save or send'), findsNothing);
+  });
 }

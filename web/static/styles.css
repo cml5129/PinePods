@@ -10057,6 +10057,9 @@ button.st-choice.is-on { border-color: transparent; background: color-mix(in srg
     color: var(--background-color);
 }
 
+button.ep-chapter-save { flex-shrink: 0; margin: -4px 0; }
+button.ep-chapter-save.is-on { color: var(--accent-color); }
+
 /* Inline transcript (Transcript tab) */
 .ep-transcript-content {
     max-height: 60vh;
@@ -14636,6 +14639,7 @@ button.cl-line.is-said { background: color-mix(in srgb, var(--cl-accent) 28%, tr
 .cl-download > i { font-size: 22px; color: var(--text-secondary-color); }
 .cl-download-name { flex: 1; min-width: 0; font-size: 14px; font-weight: 500; }
 .cl-download-name small { display: block; font-size: 12px; font-weight: 400; color: var(--text-secondary-color); }
+.cl-play-all { display: flex; gap: 8px; padding: 10px 16px 0; }
 .cl-list { list-style: none; margin: 0; padding: 10px 16px 24px; display: flex; flex-direction: column; gap: 10px; }
 .cl-row { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid var(--border-color); border-radius: var(--radius-lg); background: var(--container-background); }
 button.cl-art { position: relative; flex: none; width: 64px; height: 64px; padding: 0; border: none; border-radius: var(--radius-md); overflow: hidden; background: none; cursor: pointer; }

@@ -20,7 +20,10 @@ use crate::services::rate_limit::RateLimiter;
 use crate::services::{highlight_audio, note_text, transcription_openai};
 use crate::AppState;
 
+/// Longest clip that can be cut, for a link or a download.
 pub const MAX_SECONDS: f64 = highlight_audio::MAX_SECONDS;
+/// Longest clip that can be kept: a whole segment of a show, played from the episode itself.
+pub const MAX_KEPT_SECONDS: f64 = 4.0 * 3600.0;
 pub const MIN_SECONDS: f64 = 1.0;
 /// Longest clip a video is made of.
 pub const MAX_VIDEO_SECONDS: f64 = 180.0;

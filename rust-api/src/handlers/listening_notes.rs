@@ -139,11 +139,14 @@ fn checked_times(start: Option<f64>, end: Option<f64>) -> AppResult<()> {
     }
 }
 
-/// A clip needs an end and a length that can be cut.
-fn checked_clip(start: Option<f64>, end: Option<f64>) -> AppResult<()> {
+/// A clip needs an end and a length that can be kept, or cut if it has a link.
+fn checked_clip(start: Option<f64>, end: Option<f64>, shared: bool) -> AppResult<()> {
     match (start, end) {
-        (Some(s), Some(e)) if e - s > clips::MAX_SECONDS => {
-            Err(AppError::bad_request(format!("A clip can be at most {} minutes", clips::MAX_SECONDS as i64 / 60)))
+        (Some(s), Some(e)) if shared && e - s > clips::MAX_SECONDS => {
+            Err(AppError::bad_request(format!("A clip with a link can be at most {} minutes. Remove the link first.", clips::MAX_SECONDS as i64 / 60)))
+        }
+        (Some(s), Some(e)) if e - s > clips::MAX_KEPT_SECONDS => {
+            Err(AppError::bad_request(format!("A clip can be at most {} hours", clips::MAX_KEPT_SECONDS as i64 / 3600)))
         }
         // Times are typed and rounded, so allow a hair under.
         (Some(s), Some(e)) if e - s >= clips::MIN_SECONDS - 0.001 => Ok(()),
@@ -237,14 +240,14 @@ pub async fn create_note(
     checked_times(request.start, request.end)?;
     let (mut start, mut end) = (request.start, request.end);
     let clip_title = if request.clip {
-        checked_clip(start, end)?;
+        checked_clip(start, end, false)?;
         if let (true, Some(s), Some(e)) = (request.snap, start, end) {
             if item == NoteItem::Episode {
                 clips::have_transcript(&state.db_pool, item_id, SNAP_WAIT).await;
             }
             let segments = state.db_pool.transcript_segments(Some(user_id), item_id, item == NoteItem::Video).await?;
             let (s, e) = segments.map(|json| note_text::snap(&note_text::lines(&json), s, e)).unwrap_or((s, e));
-            if e - s <= clips::MAX_SECONDS {
+            if e - s <= clips::MAX_KEPT_SECONDS {
                 (start, end) = (Some(s), Some(e));
             }
         }
@@ -326,7 +329,7 @@ pub async fn update_note(
         None => note.title.is_some() && request.end.is_some(),
     };
     let title = if is_clip {
-        checked_clip(request.start, request.end)?;
+        checked_clip(request.start, request.end, note.share.as_ref().is_some_and(|s| s.is_live()))?;
         Some(match &request.title {
             Some(title) => checked_title(Some(title))?,
             None => note.title.clone().unwrap_or_default(),

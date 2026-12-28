@@ -15,7 +15,11 @@ import java.io.File
  * Plays one stretch of an episode by itself: the player, its position and the media notification
  * know nothing of it.
  */
-class ClipPreview(messenger: BinaryMessenger, private val newPlayer: () -> ExoPlayer?) {
+class ClipPreview(
+    messenger: BinaryMessenger,
+    private val newPlayer: () -> ExoPlayer?,
+    private val onPlaying: (Boolean) -> Unit,
+) {
     private val channel = MethodChannel(messenger, "com.pinepods/clip_preview")
     private val handler = Handler(Looper.getMainLooper())
     private var player: ExoPlayer? = null
@@ -62,6 +66,7 @@ class ClipPreview(messenger: BinaryMessenger, private val newPlayer: () -> ExoPl
         }
         startMs = (start * 1000).toLong()
         player = next
+        onPlaying(true)
         next.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) finish("ended")
@@ -100,9 +105,10 @@ class ClipPreview(messenger: BinaryMessenger, private val newPlayer: () -> ExoPl
 
     private fun stop() {
         handler.removeCallbacks(tick)
-        val old = player
+        val old = player ?: return
         player = null
-        old?.release()
+        old.release()
+        onPlaying(false)
     }
 
     fun dispose() {

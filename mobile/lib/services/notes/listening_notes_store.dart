@@ -159,7 +159,7 @@ class ListeningNotesStore extends ChangeNotifier {
     return note;
   }
 
-  /// Store a clip on the server. With [snap] its ends move to whole lines of the transcript.
+  /// Store a clip on the server, with its title if it has one. With [snap] its ends move to whole lines of the transcript.
   Future<ListeningNote> addClip(ListeningNote clip, {bool snap = false}) async {
     final services = _connect();
     if (services == null) throw StateError('Not signed in');
@@ -171,6 +171,7 @@ class ListeningNotesStore extends ChangeNotifier {
       'end': clip.end,
       'text': clip.text,
       'clip': true,
+      'title': clip.title,
       'snap': snap,
     }));
   }
