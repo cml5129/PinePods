@@ -17,6 +17,7 @@ use crate::requests::pod_req::{call_get_episode_metadata, EpisodeRequest};
 use gloo_timers::callback::Interval;
 use gloo_timers::future::TimeoutFuture;
 use std::cell::RefCell;
+use std::rc::Rc;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlAudioElement, HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
@@ -27,7 +28,11 @@ const LENGTHS: [u32; 4] = [15, 30, 60, 90];
 const LENGTH_KEY: &str = "pinepods_clip_length";
 const MIN_SECONDS: f64 = 1.0;
 /// As the server has them.
-const MAX_SECONDS: f64 = 600.0;
+const MAX_SECONDS: f64 = 4.0 * 3600.0;
+/// The longest clip that can have a link or be downloaded.
+const MAX_CUT_SECONDS: f64 = 600.0;
+const MAX_TITLE_CHARS: usize = 200;
+const MAX_PLAY_ALL: i64 = 500;
 const MAX_VIDEO_SECONDS: f64 = 180.0;
 /// How much of the episode the editor shows either side of the clip.
 const MARGIN: f64 = 45.0;
@@ -39,6 +44,8 @@ pub struct ClipsState {
     sharing: Option<Note>,
     /// What's being played on its own: a clip's id and where it is, in seconds of the episode.
     preview: Option<(i32, f64)>,
+    /// It's one of a list played straight through.
+    playing_all: bool,
 }
 
 fn store() -> Dispatch<ClipsState> {
@@ -118,12 +125,14 @@ pub fn from_highlight(note: Note) {
     });
 }
 
-/// Playing one stretch by itself, apart from the player.
-mod preview {
+/// Playing one stretch by itself, or a list of clips one after another, apart from the player.
+pub mod preview {
     use super::*;
+    use std::collections::VecDeque;
 
     thread_local! {
         static PLAYING: RefCell<Option<Playing>> = const { RefCell::new(None) };
+        static QUEUE: RefCell<Option<Queue>> = const { RefCell::new(None) };
     }
 
     struct Playing {
@@ -131,6 +140,16 @@ mod preview {
         _timer: Interval,
         /// The player was going and carries on afterwards.
         resume: bool,
+    }
+
+    struct Queue {
+        rest: VecDeque<Note>,
+        /// Said once at the end if any of them couldn't be played.
+        failed: String,
+        skipped: bool,
+        /// From one clip to the next: the player's state, and the element browsers already let play.
+        resume: bool,
+        audio: Option<HtmlAudioElement>,
     }
 
     /// The address of an episode's sound.
@@ -148,31 +167,87 @@ mod preview {
 
     pub fn play(note: Note, from: f64, until: f64, failed: String) {
         stop();
+        start(note, from, until, failed, false, None);
+    }
+
+    /// The clips that can be played, in the order given.
+    pub fn playable(notes: impl IntoIterator<Item = Note>) -> VecDeque<Note> {
+        notes.into_iter().filter(|n| n.available && n.start.is_some() && n.end.is_some()).collect()
+    }
+
+    /// Play clips one after another. Those that can't be played are passed over.
+    pub fn play_all(notes: Vec<Note>, failed: String) {
+        stop();
+        let queue = Queue { rest: playable(notes), failed, skipped: false, resume: false, audio: None };
+        QUEUE.with(|q| *q.borrow_mut() = Some(queue));
+        next();
+    }
+
+    /// On to the next clip of the list, or stop after the last.
+    pub fn next() {
+        let halted = halt();
+        let following = QUEUE.with(|q| {
+            let mut queue = q.borrow_mut();
+            let queue = queue.as_mut()?;
+            if let Some((resume, audio)) = halted {
+                queue.resume |= resume;
+                queue.audio = Some(audio);
+            }
+            let note = queue.rest.pop_front()?;
+            Some((note, queue.failed.clone(), queue.resume, queue.audio.clone()))
+        });
+        match following {
+            Some((note, failed, resume, audio)) => {
+                let (from, until) = (note.start.unwrap_or_default(), note.end.unwrap_or_default());
+                store().reduce_mut(|s| s.playing_all = true);
+                start(note, from, until, failed, resume, audio);
+            }
+            None => {
+                let problem = QUEUE.with(|q| q.borrow().as_ref().filter(|q| q.skipped).map(|q| q.failed.clone()));
+                stop();
+                if let Some(problem) = problem {
+                    error(problem);
+                }
+            }
+        }
+    }
+
+    /// The clip is over, or couldn't be played.
+    fn done(problem: Option<String>) {
+        let in_list = QUEUE.with(|q| {
+            q.borrow_mut().as_mut().map(|queue| queue.skipped |= problem.is_some()).is_some()
+        });
+        if in_list {
+            return next();
+        }
+        stop();
+        if let Some(problem) = problem {
+            error(problem);
+        }
+    }
+
+    fn start(note: Note, from: f64, until: f64, failed: String, was_playing: bool, audio: Option<HtmlAudioElement>) {
         let id = note.note_id;
         store().reduce_mut(|s| s.preview = Some((id, from)));
         spawn_local(async move {
-            let src = match source(&note).await {
-                Ok(src) => src,
-                Err(_) => {
-                    stop();
-                    return error(failed);
-                }
-            };
+            let src = source(&note).await;
             // Stopped, or on to another one meanwhile.
             if store().get().preview != Some((id, from)) {
                 return;
             }
-            let Ok(audio) = HtmlAudioElement::new() else { return };
+            let Ok(src) = src else { return done(Some(failed)) };
+            let Some(audio) = audio.or_else(|| HtmlAudioElement::new().ok()) else { return };
             hls::set_src(&audio, &src);
             audio.set_volume((Dispatch::<UIState>::global().get().effective_volume() / 100.0).clamp(0.0, 1.0));
             audio.set_current_time(from);
-            let resume = Dispatch::<UIState>::global().get().audio_playing == Some(true);
-            if resume {
+            let player_on = Dispatch::<UIState>::global().get().audio_playing == Some(true);
+            let resume = was_playing || player_on;
+            if player_on {
                 set_playing(false);
             }
             let timer = {
                 let audio = audio.clone();
-                let mut taken_over = !resume;
+                let mut taken_over = !player_on;
                 Interval::new(80, move || {
                     let player_on = Dispatch::<UIState>::global().get().audio_playing == Some(true);
                     // The player's own pause takes a moment to be noted.
@@ -180,9 +255,15 @@ mod preview {
                     let at = audio.current_time();
                     if player_on && taken_over {
                         PLAYING.with(|p| p.borrow_mut().iter_mut().for_each(|p| p.resume = false));
+                        QUEUE.with(|q| q.borrow_mut().take());
                         gloo_timers::callback::Timeout::new(0, stop).forget();
                     } else if at >= until || audio.ended() {
-                        gloo_timers::callback::Timeout::new(0, stop).forget();
+                        gloo_timers::callback::Timeout::new(0, move || {
+                            if store().get().preview.is_some_and(|(now, _)| now == id) {
+                                done(None);
+                            }
+                        })
+                        .forget();
                     } else if at >= from - 0.5 {
                         store().reduce_mut(|s| s.preview = Some((id, at)));
                     }
@@ -195,24 +276,169 @@ mod preview {
                 Err(_) => false,
             };
             if !played && store().get().preview.is_some_and(|(now, _)| now == id) {
-                stop();
-                error(failed);
+                done(Some(failed));
             }
         });
     }
 
-    pub fn stop() {
+    /// Silence what's playing: whether the player was going before it, and the element it used.
+    fn halt() -> Option<(bool, HtmlAudioElement)> {
         let playing = PLAYING.with(|p| p.borrow_mut().take());
         if store().get().preview.is_some() {
             store().reduce_mut(|s| s.preview = None);
         }
-        if let Some(playing) = playing {
+        playing.map(|playing| {
             let _ = playing.audio.pause();
             hls::set_src(&playing.audio, "");
-            if playing.resume {
-                set_playing(true);
+            (playing.resume, playing.audio)
+        })
+    }
+
+    pub fn stop() {
+        let waiting = QUEUE.with(|q| q.borrow_mut().take()).is_some_and(|q| q.resume);
+        let resume = halt().is_some_and(|(resume, _)| resume);
+        if store().get().playing_all {
+            store().reduce_mut(|s| s.playing_all = false);
+        }
+        if resume || waiting {
+            set_playing(true);
+        }
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct PlayAllProps {
+    pub search: String,
+}
+
+/// Plays every clip that matches the search, in the order they're listed.
+#[function_component(PlayAll)]
+pub fn play_all(props: &PlayAllProps) -> Html {
+    let (i18n, _) = use_translation();
+    let playing = use_selector(|s: &ClipsState| s.playing_all);
+    let loading = use_state(|| false);
+    // Leaving the page would leave nothing to stop it with.
+    use_effect_with((), |_| {
+        || {
+            if store().get().playing_all {
+                preview::stop();
             }
         }
+    });
+    if *playing {
+        return html! {
+            <div class="cl-play-all">
+                <button type="button" class="pm-btn pm-btn--primary" onclick={Callback::from(|_: MouseEvent| preview::stop())}>
+                    <i class="ph ph-stop"></i>{ i18n.t("clips.stop") }
+                </button>
+                <button type="button" class="pm-btn pm-btn--ghost" onclick={Callback::from(|_: MouseEvent| preview::next())}>
+                    <i class="ph ph-skip-forward"></i>{ i18n.t("clips.next") }
+                </button>
+            </div>
+        };
+    }
+    let onclick = {
+        let (search, loading, failed) = (props.search.clone(), loading.clone(), i18n.t("clips.some_skipped"));
+        Callback::from(move |_: MouseEvent| {
+            let Some((server, api_key, _)) = creds() else { return };
+            loading.set(true);
+            let (search, loading, failed) = (search.clone(), loading.clone(), failed.clone());
+            spawn_local(async move {
+                match notes_req::call_get_notes(&server, &api_key, &search, true, MAX_PLAY_ALL, 0).await {
+                    Ok(page) => preview::play_all(page.notes, failed),
+                    Err(e) => error(e.to_string()),
+                }
+                loading.set(false);
+            });
+        })
+    };
+    html! {
+        <div class="cl-play-all">
+            <button type="button" class="pm-btn pm-btn--primary" {onclick} disabled={*loading}>
+                <i class="ph ph-play"></i>{ i18n.t("clips.play_all") }
+            </button>
+        </div>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct SaveSegmentProps {
+    pub target: NoteTarget,
+    /// The episode's notes, to know what was saved before.
+    pub notes: Rc<Vec<Note>>,
+    pub start: i32,
+    pub end: i32,
+    pub title: String,
+}
+
+/// What a saved segment goes by, the same in every app, so that it's only saved once.
+pub fn segment_id(target: NoteTarget, start: i32) -> Option<String> {
+    match target {
+        NoteTarget::Episode(id) => Some(format!("seg-e{id}-{start}")),
+        NoteTarget::Video(id) => Some(format!("seg-v{id}-{start}")),
+        NoteTarget::Podcast(_) => None,
+    }
+}
+
+/// Where a chapter ends: at the next one, or with the episode.
+pub fn segment_end(next: Option<i32>, duration: i32) -> i32 {
+    next.unwrap_or(duration)
+}
+
+/// A clip's title, no longer than the server takes.
+pub fn segment_title(title: &str) -> String {
+    title.trim().chars().take(MAX_TITLE_CHARS).collect()
+}
+
+/// The button next to a chapter: keep all of it as a clip, or open the one kept.
+#[function_component(SaveSegment)]
+pub fn save_segment(props: &SaveSegmentProps) -> Html {
+    let (i18n, _) = use_translation();
+    let supported = use_selector(|s: &NotesState| s.clips);
+    let busy = use_state(|| false);
+    let Some(client_id) = segment_id(props.target, props.start) else { return html! {} };
+    if !*supported || props.end <= props.start {
+        return html! {};
+    }
+    let saved = props.notes.iter().find(|n| n.client_id == client_id).cloned();
+    let label = i18n.t(if saved.is_some() { "clips.segment_open" } else { "clips.save_segment" });
+    let (on, target) = (saved.is_some(), props.target);
+    let onclick = {
+        let (busy, title, added) = (busy.clone(), segment_title(&props.title), i18n.t("clips.segment_saved"));
+        let (start, end) = (props.start as f64, props.end as f64);
+        Callback::from(move |e: MouseEvent| {
+            // The row plays the chapter.
+            e.stop_propagation();
+            match saved.clone() {
+                Some(note) if note.title.is_some() => return edit(note, false),
+                _ => {}
+            }
+            let Some((server, api_key, _)) = creds() else { return };
+            busy.set(true);
+            let (busy, client_id, title, added) = (busy.clone(), client_id.clone(), title.clone(), added.clone());
+            let highlight = saved.clone();
+            spawn_local(async move {
+                let kept = match highlight {
+                    // A phone without a connection keeps it as a highlight.
+                    Some(note) => notes_req::call_update_clip(&server, &api_key, &note, start, end, &title).await,
+                    None => notes_req::call_add_segment(&server, &api_key, &client_id, target, start, end, &title).await,
+                };
+                match kept {
+                    Ok(_) => {
+                        toast_info(&Dispatch::<NotificationState>::global(), added);
+                        changed(Some(target));
+                    }
+                    Err(e) => error(e.to_string()),
+                }
+                busy.set(false);
+            });
+        })
+    };
+    html! {
+        <button type="button" class={classes!("ln-icon-btn", "ep-chapter-save", on.then_some("is-on"))} {onclick} disabled={*busy}
+            title={label.clone()} aria-label={format!("{label}: {}", props.title)} aria-pressed={on.to_string()}>
+            <i class="ph ph-trophy"></i>
+        </button>
     }
 }
 
@@ -776,6 +1002,8 @@ fn clip_share_dialog(props: &ClipProps) -> Html {
                         <i class="ph ph-link-break"></i>{ i18n.t("clips.remove_link") }
                     </button>
                 </div>
+            } else if seconds > MAX_CUT_SECONDS {
+                <p class="pm-text">{ i18n.t("clips.share_limit").replace("{minutes}", &((MAX_CUT_SECONDS / 60.0) as i64).to_string()) }</p>
             } else {
                 <p class="pm-text">{ i18n.t("clips.link_explained") }</p>
                 if note.private_feed {
@@ -802,52 +1030,54 @@ fn clip_share_dialog(props: &ClipProps) -> Html {
                     </button>
                 </div>
             }
-            <div class="cl-downloads">
-                <div class="cl-download">
-                    <i class="ph ph-music-notes" aria-hidden="true"></i>
-                    <span class="cl-download-name">{ i18n.t("clips.audio") }<small>{ "MP3" }</small></span>
-                    <button type="button" class="pm-btn pm-btn--ghost pm-btn--sm" onclick={on_audio} disabled={*cutting}>
-                        if *cutting { <span class="pm-spinner" aria-hidden="true"></span> }
-                        { i18n.t("clips.download") }
-                    </button>
-                </div>
-                <div class="cl-download">
-                    <i class="ph ph-film-strip" aria-hidden="true"></i>
-                    <span class="cl-download-name">{ i18n.t("clips.video") }<small>
-                        if seconds > MAX_VIDEO_SECONDS {
-                            { i18n.t("clips.video_limit").replace("{minutes}", &((MAX_VIDEO_SECONDS / 60.0) as i64).to_string()) }
-                        } else {
-                            { i18n.t("clips.video_note") }
-                        }
-                    </small></span>
-                    if seconds <= MAX_VIDEO_SECONDS {
-                        <button type="button" class="pm-btn pm-btn--ghost pm-btn--sm" onclick={on_video} disabled={rendering.is_some()}>
-                            if let Some(done) = *rendering {
-                                <span class="pm-spinner" aria-hidden="true"></span>{ format!("{done}%") }
-                            } else {
-                                { i18n.t("clips.download") }
-                            }
+            if seconds <= MAX_CUT_SECONDS {
+                <div class="cl-downloads">
+                    <div class="cl-download">
+                        <i class="ph ph-music-notes" aria-hidden="true"></i>
+                        <span class="cl-download-name">{ i18n.t("clips.audio") }<small>{ "MP3" }</small></span>
+                        <button type="button" class="pm-btn pm-btn--ghost pm-btn--sm" onclick={on_audio} disabled={*cutting}>
+                            if *cutting { <span class="pm-spinner" aria-hidden="true"></span> }
+                            { i18n.t("clips.download") }
                         </button>
-                    }
-                </div>
-                if seconds <= MAX_VIDEO_SECONDS {
-                    <div class="cl-video-options">
-                        { shape_chip("square", i18n.t("clips.square"), "ph-square") }
-                        { shape_chip("vertical", i18n.t("clips.vertical"), "ph-device-mobile") }
-                        if choices.transcript || choices.uploaded {
-                            <select class="select pm-select-auto" aria-label={i18n.t("clips.captions")} onchange={on_captions} disabled={rendering.is_some()}>
-                                if choices.transcript {
-                                    <option value="transcript" selected={*captions == "transcript"}>{ i18n.t("clips.captions") }</option>
+                    </div>
+                    <div class="cl-download">
+                        <i class="ph ph-film-strip" aria-hidden="true"></i>
+                        <span class="cl-download-name">{ i18n.t("clips.video") }<small>
+                            if seconds > MAX_VIDEO_SECONDS {
+                                { i18n.t("clips.video_limit").replace("{minutes}", &((MAX_VIDEO_SECONDS / 60.0) as i64).to_string()) }
+                            } else {
+                                { i18n.t("clips.video_note") }
+                            }
+                        </small></span>
+                        if seconds <= MAX_VIDEO_SECONDS {
+                            <button type="button" class="pm-btn pm-btn--ghost pm-btn--sm" onclick={on_video} disabled={rendering.is_some()}>
+                                if let Some(done) = *rendering {
+                                    <span class="pm-spinner" aria-hidden="true"></span>{ format!("{done}%") }
+                                } else {
+                                    { i18n.t("clips.download") }
                                 }
-                                if choices.uploaded {
-                                    <option value="uploaded" selected={*captions == "uploaded"}>{ i18n.t("clips.captions_uploaded") }</option>
-                                }
-                                <option value="none" selected={*captions == "none"}>{ i18n.t("clips.captions_none") }</option>
-                            </select>
+                            </button>
                         }
                     </div>
-                }
-            </div>
+                    if seconds <= MAX_VIDEO_SECONDS {
+                        <div class="cl-video-options">
+                            { shape_chip("square", i18n.t("clips.square"), "ph-square") }
+                            { shape_chip("vertical", i18n.t("clips.vertical"), "ph-device-mobile") }
+                            if choices.transcript || choices.uploaded {
+                                <select class="select pm-select-auto" aria-label={i18n.t("clips.captions")} onchange={on_captions} disabled={rendering.is_some()}>
+                                    if choices.transcript {
+                                        <option value="transcript" selected={*captions == "transcript"}>{ i18n.t("clips.captions") }</option>
+                                    }
+                                    if choices.uploaded {
+                                        <option value="uploaded" selected={*captions == "uploaded"}>{ i18n.t("clips.captions_uploaded") }</option>
+                                    }
+                                    <option value="none" selected={*captions == "none"}>{ i18n.t("clips.captions_none") }</option>
+                                </select>
+                            }
+                        </div>
+                    }
+                </div>
+            }
             if let Some(problem) = &*problem {
                 <p class="pm-error" role="alert">{ problem.clone() }</p>
             }

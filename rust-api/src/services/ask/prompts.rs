@@ -66,14 +66,19 @@ pub const CHAPTERS_SYSTEM: &str = "You divide a podcast episode into chapters fr
 its number in square brackets.\n\
 - Start a chapter only where the conversation really moves on to another subject. A subject that goes on for a long \
 time is one chapter.\n\
-- \"title\": 2 to 7 words that name the subject, as in a table of contents, in the language of the transcript. Concrete: \
-\"Why sourdough needs steam\", not \"Discussion\" or \"The hosts talk about bread\". No numbers or times in front, and not the word \"chapter\". Every title is different.\n\
+- \"title\": 2 to 7 words naming the people and things in it, so that a listener recognises it. Never \"Caller talks \
+about\", \"Discussion of\" or \"Continued\". If the subject can't be named from the lines, leave the chapter out. In the \
+language of the transcript, no numbers or times in front, and not the word \"chapter\". Every title is different.\n\
 - \"line\": the number of the first line of the chapter.\n\
-- On a radio, comedy or talk show, every call, bit, game, interview and news story is a subject of its own, however \
-short. Name it by what happens in it: \"Caller sells a haunted couch\", not \"Listener call\".\n\
+- On a radio, comedy or talk show, a call, bit, game, prank, interview or news story is one subject from beginning to \
+end, however long: callers and comments about the same bit belong to it.\n\
 - Adverts, sponsor messages and small talk don't get a chapter.\n\
 - Use only what the transcript says.\n\
 - Reply with JSON only: {\"chapters\": [{\"title\": \"...\", \"line\": 1}]}";
+
+/// Follows the lines, as [`RECAP_TASK`] does. No number of chapters is asked for: a model takes that for a quota.
+pub const CHAPTERS_TASK: &str = "Now divide the lines above into chapters. Read to the last line first. Most stretches \
+this long have 1 to 3 subjects. Take titles only from these lines. Reply with JSON only.";
 
 pub const SUMMARY_SYSTEM: &str = "You summarise a podcast episode from its transcript, or from numbered notes on it. \
 Each line starts with its number in square brackets.\n\

@@ -574,8 +574,8 @@ fn auto_transcribe_without_a_mode_means_new_episodes() {
 
 mod clips {
     use super::*;
-    use crate::components::clips::{to_line_start, with_end, with_line, with_start};
-    use crate::requests::notes_req::{ClipShare, NotesPage, TranscriptLine};
+    use crate::components::clips::{preview, segment_end, segment_id, segment_title, to_line_start, with_end, with_line, with_start};
+    use crate::requests::notes_req::{ClipShare, Note, NoteTarget, NotesPage, TranscriptLine};
 
     fn line(start: f64, end: f64) -> TranscriptLine {
         TranscriptLine { start, end, text: String::new() }
@@ -617,6 +617,23 @@ mod clips {
         share.expires_at = None;
         assert_eq!(share.address("https://pods.test"), "https://public.test/clip/abc");
         assert!(share.is_live(i64::MAX));
+    }
+
+    #[wasm_bindgen_test]
+    fn a_segment_is_a_whole_chapter_saved_once() {
+        assert_eq!(segment_id(NoteTarget::Episode(7), 65).as_deref(), Some("seg-e7-65"));
+        assert_eq!(segment_id(NoteTarget::Video(7), 65).as_deref(), Some("seg-v7-65"));
+        assert_eq!(segment_id(NoteTarget::Podcast(7), 65), None);
+        assert_eq!((segment_end(Some(90), 1800), segment_end(None, 1800)), (90, 1800));
+        assert_eq!(segment_title(" Mailbag "), "Mailbag");
+        assert_eq!(segment_title(&"é".repeat(300)).chars().count(), 200);
+    }
+
+    #[wasm_bindgen_test]
+    fn only_clips_still_on_the_server_are_played() {
+        let note = |note_id, available, end| Note { note_id, available, start: Some(1.0), end, ..Default::default() };
+        let list = preview::playable([note(1, true, Some(9.0)), note(2, false, Some(9.0)), note(3, true, None), note(4, true, Some(9.0))]);
+        assert_eq!(list.iter().map(|n| n.note_id).collect::<Vec<_>>(), [1, 4]);
     }
 
     #[wasm_bindgen_test]

@@ -2837,7 +2837,7 @@
     "user_admin": "Admins always can."
   },
   "clips": {
-    "clips": "Clips",
+    "clips": "Hall of fame",
     "all_notes": "All notes",
     "clip_now": "Clip what you just heard",
     "make": "Make clip",
@@ -2851,6 +2851,12 @@
     "seconds": "{count} s",
     "play": "Play the clip",
     "stop": "Stop",
+    "next": "Next",
+    "play_all": "Play all",
+    "some_skipped": "Some of these couldn't be played right now",
+    "save_segment": "Save to hall of fame",
+    "segment_saved": "Saved to hall of fame",
+    "segment_open": "In the hall of fame. Press to change it",
     "earlier": "One second earlier",
     "later": "One second later",
     "pick_lines": "Press a line to start or end there",
@@ -2875,6 +2881,7 @@
     "video_note": "For social media, with the title and artwork",
     "video_limit": "Clips of up to {minutes} minutes can be a video",
     "download": "Download",
+    "share_limit": "Clips of up to {minutes} minutes can have a link or be downloaded. Shorten this one to share it.",
     "video_failed": "The video couldn't be made. Try again later.",
     "square": "Square",
     "vertical": "Vertical",
@@ -2883,8 +2890,8 @@
     "captions_none": "No captions",
     "delete_title": "Delete this clip?",
     "delete_shared": "Its link stops working. This can't be undone.",
-    "empty_title": "No clips yet",
-    "empty_message": "Press the scissors in the player to clip what you just heard."
+    "empty_title": "Nothing in the hall of fame yet",
+    "empty_message": "Press the trophy next to a chapter to save all of it, or the scissors in the player to clip what you just heard."
   },
   "clip_page": {
     "play": "Play",

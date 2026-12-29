@@ -3383,7 +3383,7 @@
   "auto_queue_skip_phrases_hint": "e.g. best of",
   "auto_queue_skip_phrases_help": "One word or phrase per line, in any case",
   "auto_queue_filter_saved": "Auto-queue filter saved",
-  "clips": "Clips",
+  "clips": "Hall of fame",
   "clips_all_notes": "All notes",
   "clips_clip": "Clip",
   "clips_clip_now": "Clip what you just heard",
@@ -3396,6 +3396,12 @@
   "clips_title": "Title",
   "clips_play": "Play the clip",
   "clips_stop": "Stop",
+  "clips_next": "Next",
+  "clips_play_all": "Play all",
+  "clips_some_skipped": "Some of these couldn't be played right now",
+  "clips_save_segment": "Save to hall of fame",
+  "clips_segment_saved": "Saved to hall of fame",
+  "clips_segment_open": "In the hall of fame. Tap to change it",
   "clips_earlier": "One second earlier",
   "clips_later": "One second later",
   "clips_not_live": "A live stream can't be clipped",
@@ -3420,9 +3426,9 @@
   "clips_captions_uploaded": "Captions from my transcript",
   "clips_delete_title": "Delete this clip?",
   "clips_delete_shared": "Its link stops working. This can't be undone.",
-  "clips_empty_title": "No clips yet",
+  "clips_empty_title": "Nothing in the hall of fame yet",
   "clips_pick_lines": "Tap a line to start or end there",
-  "clips_empty_body": "Tap the scissors in the player to clip what you just heard.",
+  "clips_empty_body": "Tap the trophy next to a chapter to save all of it, or the scissors in the player to clip what you just heard.",
   "clips_delete": "Delete clip",
   "clips_share_link": "Share link",
   "clips_copy": "Copy link",
@@ -3455,6 +3461,14 @@
   },
   "clips_too_long": "A clip can be up to {minutes} minutes long",
   "@clips_too_long": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "clips_share_limit": "Clips of up to {minutes} minutes can have a link or be saved as a file. Shorten this one to share it.",
+  "@clips_share_limit": {
     "placeholders": {
       "minutes": {
         "type": "int"

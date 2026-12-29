@@ -1168,6 +1168,14 @@ class _ChapterListState extends State<_ChapterList> {
   bool _scrolledToCurrent = false;
 
   @override
+  void initState() {
+    super.initState();
+    // Which chapters are in the hall of fame.
+    final target = playingNoteTarget();
+    if (target != null) unawaited(ListeningNotesStore.instance.load(target));
+  }
+
+  @override
   Widget build(BuildContext context) {
     final audioBloc = Provider.of<AudioBloc>(context, listen: false);
     final theme = Theme.of(context);
@@ -1177,6 +1185,7 @@ class _ChapterListState extends State<_ChapterList> {
       initialData: audioBloc.nowPlaying?.valueOrNull,
       builder: (context, snapshot) {
         final episode = snapshot.data;
+        final target = playingNoteTarget();
         final chapters = episode == null ? const <Chapter>[] : _tocChapters(episode);
         final current = chapters.indexWhere((c) => c == episode?.currentChapter);
 
@@ -1225,6 +1234,13 @@ class _ChapterListState extends State<_ChapterList> {
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
+                    if (target != null)
+                      SaveSegmentButton(
+                        target: target,
+                        start: chapter.startTime,
+                        end: index + 1 < chapters.length ? chapters[index + 1].startTime : episode!.duration.toDouble(),
+                        title: chapter.title,
+                      ),
                   ],
                 ),
               ),

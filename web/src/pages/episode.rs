@@ -12,6 +12,7 @@ use crate::components::gen_funcs::{
     format_datetime, format_time, match_date_format, parse_date, sanitize_html_with_blank_target,
 };
 use crate::components::ask::{EpisodeChapters, EpisodeSummary};
+use crate::components::clips::{segment_end, SaveSegment};
 use crate::components::listening_notes::{open_new, use_item_notes, NotesSection, NotesState};
 use crate::components::loading::Loading;
 use crate::components::people::{AddPeopleSheet, PeopleLayout, PeopleStrip};
@@ -2158,7 +2159,8 @@ fn episode_page() -> Html {
                                                 <ol class="ep-chapters">
                                                     { for chapters.iter().enumerate().map(|(idx, chapter)| {
                                                         let start = chapter.startTime.unwrap_or(0);
-                                                        let end = chapters.get(idx + 1).and_then(|c| c.startTime).unwrap_or(i32::MAX);
+                                                        let next = chapters.get(idx + 1).and_then(|c| c.startTime);
+                                                        let end = next.unwrap_or(i32::MAX);
                                                         let is_current = loaded && cur >= start as f64 && cur < end as f64;
                                                         let is_active_playing = is_current && now_playing;
                                                         let server = server_name.clone().unwrap_or_default();
@@ -2231,6 +2233,15 @@ fn episode_page() -> Html {
                                                                 } else { html! {} } }
                                                                 <span class="ep-chapter-title">{ &chapter.title }</span>
                                                                 <span class="ep-chapter-time">{ format_time(start) }</span>
+                                                                if let Some(notes) = my_notes.clone() {
+                                                                    <SaveSegment
+                                                                        target={NoteTarget::of_episode(episode.episodeid, episode.is_youtube)}
+                                                                        {notes}
+                                                                        {start}
+                                                                        end={segment_end(next, episode.episodeduration)}
+                                                                        title={chapter.title.clone()}
+                                                                    />
+                                                                }
                                                             </li>
                                                         }
                                                     }) }

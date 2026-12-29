@@ -88,7 +88,11 @@ class AudioPlayerPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
         eventChannel.setStreamHandler(eventStreamHandler)
 
         ServerConnection.attach(binding.binaryMessenger)
-        clipPreview = ClipPreview(binding.binaryMessenger) { mediaService?.newPreviewPlayer() }
+        clipPreview = ClipPreview(
+            binding.binaryMessenger,
+            newPlayer = { mediaService?.newPreviewPlayer() },
+            onPlaying = { mediaService?.setPreviewing(it) },
+        )
 
         // Set up native log channel for forwarding Android logs to Flutter
         nativeLogChannel = MethodChannel(binding.binaryMessenger, NATIVE_LOG_CHANNEL)

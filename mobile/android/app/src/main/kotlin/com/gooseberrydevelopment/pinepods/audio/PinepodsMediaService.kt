@@ -124,6 +124,8 @@ class PinepodsMediaService : MediaLibraryService() {
         logPlayer("No next episode started; leaving the foreground")
         endAwaitNext()
         mediaSession?.let { onUpdateNotification(it, false) }
+        // Without an episode Media3 has no notification to take down.
+        if (player?.mediaItemCount == 0) stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
     inner class LocalBinder : Binder() {
@@ -253,14 +255,30 @@ class PinepodsMediaService : MediaLibraryService() {
     /** The player's sources, which know the server's address and keep what was streamed. */
     private var mediaSources: DefaultMediaSourceFactory? = null
 
-    /** A second player for hearing a clip: no session, no notification. */
+    /** A second player for hearing a clip: no session, no notification of its own. */
     @androidx.annotation.OptIn(UnstableApi::class)
     fun newPreviewPlayer(): ExoPlayer? = mediaSources?.let {
         ExoPlayer.Builder(this)
             .setMediaSourceFactory(it)
             .setAudioAttributes(audioAttributes(true), true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+    }
+
+    // A clip is heard: clips played one after another go on with the screen off, for which
+    // Android wants the service in the foreground.
+    private var previewing = false
+
+    fun setPreviewing(playing: Boolean) {
+        previewing = playing
+        if (playing) {
+            endAwaitNext()
+            enterForeground()
+        } else {
+            // The app starts the next clip, or the episode goes on.
+            beginAwaitNext()
+        }
     }
 
     @androidx.annotation.OptIn(UnstableApi::class)
@@ -616,7 +634,7 @@ class PinepodsMediaService : MediaLibraryService() {
     }
 
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
-        super.onUpdateNotification(session, startInForegroundRequired || awaitingNext)
+        super.onUpdateNotification(session, startInForegroundRequired || awaitingNext || previewing)
     }
 
     private fun beginAwaitNext() {

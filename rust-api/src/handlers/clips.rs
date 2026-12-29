@@ -84,7 +84,7 @@ pub struct ShareClipRequest {
     security(("api_key" = [])),
     responses(
         (status = 200, description = "The clip with its link in `share`", body = ListeningNote),
-        (status = 400, description = "Bad number of days, or too many links"),
+        (status = 400, description = "Bad number of days, a clip too long to share, or too many links"),
         (status = 401, description = "Invalid or missing API key"),
         (status = 403, description = "The podcast's feed is private and `allow_private` isn't set"),
         (status = 404, description = "No such clip, or its episode is no longer in the library"),
@@ -100,6 +100,9 @@ pub async fn share_clip(
     let clip = own_clip(&state, user_id, note_id).await?;
     if !clip.available {
         return Err(AppError::not_found("The episode is no longer in your library"));
+    }
+    if clip.end.unwrap_or_default() - clip.start.unwrap_or_default() > clips::MAX_SECONDS {
+        return Err(AppError::bad_request(format!("Only clips of up to {} minutes can have a link", clips::MAX_SECONDS as i64 / 60)));
     }
     if clip.private_feed && !request.allow_private {
         return Err(AppError::forbidden("This podcast's feed is private. Confirm that anyone with the link may hear the clip."));

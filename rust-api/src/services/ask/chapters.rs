@@ -21,6 +21,11 @@ use crate::AppState;
 
 /// Parts of a long transcript the model reads one by one. Longer ones are thinned out to fit.
 const MAX_PARTS: usize = 20;
+/// A part is no longer than this, however much the model takes: given an hour at once, models
+/// find chapters in its first minutes and miss the rest.
+const PART_TOKENS: usize = 3400;
+/// More chapters than a part can have; only stops a model that repeats itself.
+const MOST_PER_PART: usize = 12;
 /// At most one chapter per this many seconds, within these limits.
 const SECONDS_PER_CHAPTER: f64 = 180.0;
 const CHAPTERS: (usize, usize) = (3, 40);
@@ -147,7 +152,8 @@ async fn make(state: &AppState, user_id: i32, t: &ReadableTranscript) -> Result<
     let length = lines.last().and_then(|l| l.start).ok_or(Failure::Failed)?;
     let most = most_chapters(length);
 
-    let budget = model.prompt_tokens.saturating_sub(estimate_tokens(prompts::CHAPTERS_SYSTEM) + 250).max(1);
+    let around = estimate_tokens(prompts::CHAPTERS_SYSTEM) + estimate_tokens(prompts::CHAPTERS_TASK) + 250;
+    let budget = model.prompt_tokens.saturating_sub(around).max(1);
     let total: usize = lines.iter().map(|l| cost(&l.text)).sum();
     // A little less than what fits, as parts are never quite full.
     let room = budget * MAX_PARTS * 9 / 10;
@@ -155,15 +161,12 @@ async fn make(state: &AppState, user_id: i32, t: &ReadableTranscript) -> Result<
         let keep = (lines.len() * room / total).max(2);
         lines = evenly(lines, keep);
     }
-    let ranges = parts(&lines, budget, usize::MAX);
-    let whole = ranges.len() == 1;
+    let ranges = parts(&lines, budget.min(PART_TOKENS - around), usize::MAX);
     let steps = ranges.len();
     let mut found: Vec<Found> = Vec::new();
     for (i, (from, to)) in ranges.into_iter().enumerate() {
         let part = &lines[from..to];
-        // One more than its share: subjects aren't spread evenly.
-        let limit = if whole { most } else { (share(part) + 1).min(CHAPTERS.1) };
-        let mut prompt = format!("Give at most {limit} chapters, spread over all {} lines.\n\n", part.len());
+        let mut prompt = format!("These are {} lines of an episode, about {} minutes.\n\n", part.len(), minutes(part));
         if let Some((title, _)) = found.last() {
             prompt.push_str(&format!(
                 "This is a later part of the episode. The chapter before it is \"{title}\": if that goes on at first, start \
@@ -171,7 +174,8 @@ async fn make(state: &AppState, user_id: i32, t: &ReadableTranscript) -> Result<
             ));
         }
         prompt.push_str(&prompts::lines_prompt(&numbered(part)));
-        match chat(state, prompts::CHAPTERS_SYSTEM, &prompt, &prompts::chapters_schema(limit), wanted, on_stage).await {
+        prompt.push_str(&format!("\n\n{}", prompts::CHAPTERS_TASK));
+        match chat(state, prompts::CHAPTERS_SYSTEM, &prompt, &prompts::chapters_schema(MOST_PER_PART), wanted, on_stage).await {
             Ok(reply) => {
                 for (title, line) in prompts::read_chapters(&reply, part.len()).unwrap_or_default() {
                     found.push((title, part[line - 1].start.unwrap_or_default()));
@@ -201,10 +205,10 @@ async fn make(state: &AppState, user_id: i32, t: &ReadableTranscript) -> Result<
     })
 }
 
-/// The chapters a part gets by its length.
-fn share(part: &[Line]) -> usize {
+/// How long a part lasts, at least a minute.
+fn minutes(part: &[Line]) -> usize {
     let at = |l: Option<&Line>| l.and_then(|l| l.start).unwrap_or_default();
-    ((at(part.last()) - at(part.first())) / SECONDS_PER_CHAPTER).ceil().max(0.0) as usize
+    ((at(part.last()) - at(part.first())) / 60.0).round().max(1.0) as usize
 }
 
 fn most_chapters(length: f64) -> usize {

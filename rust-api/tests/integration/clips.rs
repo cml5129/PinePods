@@ -133,7 +133,7 @@ async fn a_clip_is_a_highlight_with_a_title() {
     let edited = put(json!({ "start": 5, "end": 9, "text": "changed" })).await.ok_json();
     assert_eq!((edited["title"].as_str(), edited["text"].as_str()), (Some("A great one"), Some("changed")));
     assert_eq!(put(json!({ "start": 5, "end": 9, "title": "Better" })).await.ok_json()["title"], "Better");
-    put(json!({ "start": 5, "end": 606 })).await.assert_status(400);
+    put(json!({ "start": 5, "end": 14406 })).await.assert_status(400);
     put(json!({ "start": 5, "end": 9, "title": "x".repeat(201) })).await.assert_status(400);
 
     // Without an end, or when asked, it isn't one any more, and its link ends.
@@ -154,11 +154,33 @@ async fn a_clip_is_a_highlight_with_a_title() {
     assert_eq!(found["lines"], json!([{ "start": 4.0, "end": 9.0, "text": "The point is this." }, { "start": 9.0, "end": 15.0, "text": "Goodbye now." }]));
     lines(&s.app.user("outsider").await).await.assert_status(404);
 
-    for bad in [json!({ "end": null }), json!({ "start": 5, "end": 5.4 }), json!({ "start": 0, "end": 601 })] {
+    for bad in [json!({ "end": null }), json!({ "start": 5, "end": 5.4 }), json!({ "start": 0, "end": 14401 })] {
         let mut body = json!({ "episode_id": s.ep, "start": 5, "end": 8, "clip": true });
         body.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
         s.app.post(NOTES).key(&s.user).json(&body).send().await.assert_status(400);
     }
+}
+
+/// A segment of a show is kept whole, and only its link has the shorter limit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_whole_segment_can_be_kept_but_not_shared() {
+    let s = setup("segments").await;
+    let body = json!({ "client_id": "seg-e1-60", "title": "Mailbag", "start": 60, "end": 2460 });
+    let segment = clip(&s, body.clone()).await;
+    assert_eq!((segment["title"].as_str(), segment["end"].as_f64()), (Some("Mailbag"), Some(2460.0)));
+    assert_eq!(id(&clip(&s, body).await), id(&segment), "saving it again adds nothing");
+    let refused = share(&s, &segment, json!({})).await;
+    refused.assert_status(400);
+    assert!(refused.text().contains("up to 10 minutes"), "{}", refused.text());
+
+    // Cut down it can have a link, and then it can't grow past what the link can play.
+    let path = format!("{NOTES}/{}", id(&segment));
+    let put = |end: i32| s.app.put(&path).key(&s.user).json(&json!({ "start": 60, "end": end })).send();
+    put(70).await.assert_ok();
+    link(&s, &segment).await;
+    put(2460).await.assert_status(400);
+    s.app.delete(&format!("{NOTES}/share/{}", id(&segment))).key(&s.user).send().await.assert_ok();
+    put(2460).await.assert_ok();
 }
 
 #[tokio::test(flavor = "multi_thread")]

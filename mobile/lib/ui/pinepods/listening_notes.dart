@@ -778,7 +778,7 @@ class _ListeningNotesPageState extends State<ListeningNotesPage> {
               ),
             if (groups.isEmpty && _error == null)
               _clipsOnly && _search.text.trim().isEmpty
-                  ? SoftEmptyState(icon: PhosphorIconsRegular.scissors, title: l.clips_empty_title, body: l.clips_empty_body)
+                  ? SoftEmptyState(icon: PhosphorIconsRegular.trophy, title: l.clips_empty_title, body: l.clips_empty_body)
                   : _search.text.trim().isEmpty
                   ? SoftEmptyState(
                       icon: PhosphorIconsRegular.notePencil,
@@ -786,6 +786,7 @@ class _ListeningNotesPageState extends State<ListeningNotesPage> {
                       body: l.listening_notes_empty_body,
                     )
                   : SoftEmptyState(icon: PhosphorIconsRegular.magnifyingGlass, title: l.listening_notes_no_matches),
+            if (_clipsOnly && notes.isNotEmpty) PlayAllClips(search: _search.text),
             if (_clipsOnly)
               for (final clip in notes) ClipTile(key: ValueKey(clip.clientId), clip: clip)
             else
@@ -844,7 +845,7 @@ class _ListeningNotesPageState extends State<ListeningNotesPage> {
                       ),
                       const SizedBox(width: 8),
                       FilterPill(
-                        icon: PhosphorIconsRegular.scissors,
+                        icon: PhosphorIconsRegular.trophy,
                         label: l.clips,
                         selected: _clipsOnly,
                         onTap: () => _show(clips: true),

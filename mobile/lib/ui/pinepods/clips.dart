@@ -24,7 +24,11 @@ const _lengths = [15, 30, 60, 90];
 const _lengthKey = 'clip_length';
 const _minSeconds = 1.0;
 // As the server has them.
-const _maxSeconds = 600.0;
+const _maxSeconds = 4 * 3600.0;
+
+/// The longest clip that can have a link or be saved as a file.
+const _maxCutSeconds = 600.0;
+const _maxTitleChars = 200;
 const _maxVideoSeconds = 180.0;
 
 /// How much of the episode the editor shows either side of the clip.
@@ -88,12 +92,160 @@ Future<void> saveClip(BuildContext context, ListeningNote draft, {bool justAdded
     if (e is NotesException && e.statusCode < 500) {
       return noteSnack(messenger, L.current.listening_notes_not_saved('$e'), error: true);
     }
+    await _keepForLater(messenger, draft);
+  }
+}
+
+/// Without a connection a clip is kept as a highlight.
+Future<void> _keepForLater(ScaffoldMessengerState? messenger, ListeningNote draft) async {
+  try {
+    await _store.add(draft);
+    noteSnack(messenger, L.current.clips_saved_offline);
+  } catch (e) {
+    noteSnack(messenger, L.current.listening_notes_not_saved('$e'), error: true);
+  }
+}
+
+/// What a saved segment goes by, the same in every app, so that it's only saved once.
+String segmentId(NoteTarget target, double start) =>
+    'seg-${target.isYoutube ? 'v' : 'e'}${target.id}-${start.round()}';
+
+/// Next to a chapter: keep all of it in the hall of fame, or open the one kept.
+class SaveSegmentButton extends StatefulWidget {
+  final NoteTarget target;
+  final double start;
+  final double end;
+  final String title;
+
+  const SaveSegmentButton({super.key, required this.target, required this.start, required this.end, required this.title});
+
+  @override
+  State<SaveSegmentButton> createState() => _SaveSegmentButtonState();
+}
+
+class _SaveSegmentButtonState extends State<SaveSegmentButton> {
+  bool _busy = false;
+
+  Future<void> _press(ListeningNote? saved) async {
+    if (saved != null && saved.isClip) return showClipEditor(context, saved);
+    final l = L.of(context)!;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final title = widget.title.trim().characters.take(_maxTitleChars).toString();
+    final start = widget.start.roundToDouble(), end = widget.end.roundToDouble();
+    final playing = Provider.of<AudioPlayerService>(context, listen: false).nowPlaying;
+    setState(() => _busy = true);
+    unawaited(HapticFeedback.mediumImpact());
+    final segment = ListeningNote(
+      clientId: segmentId(widget.target, widget.start),
+      item: widget.target.item,
+      episodeId: widget.target.id,
+      podcastId: GlobalServices.pinepodsAudioService?.currentPodcastId,
+      start: start,
+      end: end,
+      title: title,
+      episodeTitle: playing?.title,
+      podcastName: playing?.podcast,
+      artwork: playing?.imageUrl,
+    );
     try {
-      await _store.add(draft);
-      noteSnack(messenger, L.current.clips_saved_offline);
+      // Kept as a highlight while there was no connection.
+      saved == null
+          ? await _store.addClip(segment)
+          : await _store.updateClip(saved, start: start, end: end, title: title);
+      noteSnack(messenger, l.clips_segment_saved);
     } catch (e) {
-      noteSnack(messenger, L.current.listening_notes_not_saved('$e'), error: true);
+      if (saved != null || (e is NotesException && e.statusCode < 500)) {
+        noteSnack(messenger, l.listening_notes_not_saved('$e'), error: true);
+      } else {
+        await _keepForLater(messenger, segment);
+      }
     }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: _store,
+        builder: (context, _) {
+          if (!_store.clips || widget.end <= widget.start) return const SizedBox.shrink();
+          final id = segmentId(widget.target, widget.start);
+          final saved = _store.on(widget.target).where((n) => n.clientId == id).firstOrNull;
+          final l = L.of(context)!;
+          final theme = Theme.of(context);
+          return IconButton(
+            icon: Icon(saved == null ? PhosphorIconsRegular.trophy : PhosphorIconsFill.trophy, size: 20),
+            color: saved == null ? theme.hintColor : theme.primaryColor,
+            tooltip: saved == null ? l.clips_save_segment : l.clips_segment_open,
+            onPressed: _busy ? null : () => _press(saved),
+          );
+        },
+      );
+}
+
+/// Above the clips: play them all, one after another.
+class PlayAllClips extends StatefulWidget {
+  final String search;
+
+  const PlayAllClips({super.key, required this.search});
+
+  @override
+  State<PlayAllClips> createState() => _PlayAllClipsState();
+}
+
+class _PlayAllClipsState extends State<PlayAllClips> {
+  static const _most = 500;
+  bool _loading = false;
+
+  Future<void> _play() async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final player = Provider.of<AudioPlayerService>(context, listen: false);
+    setState(() => _loading = true);
+    try {
+      final page = await _store.search(widget.search, clips: true, limit: _most);
+      if (!mounted) return;
+      unawaited(ClipPreview.instance.playAll(page.notes, player,
+          onSkipped: () => noteSnack(messenger, L.current.clips_some_skipped, error: true)));
+    } catch (e) {
+      noteSnack(messenger, L.current.listening_notes_load_failed, error: true);
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context)!;
+    final preview = ClipPreview.instance;
+    return _SheetTheme(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+        child: ListenableBuilder(
+          listenable: preview,
+          builder: (context, _) => Row(
+            children: preview.playingAll
+                ? [
+                    FilledButton.icon(
+                      onPressed: preview.stop,
+                      icon: const Icon(PhosphorIconsFill.stop, size: 18),
+                      label: Text(l.clips_stop),
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton.icon(
+                      onPressed: preview.next,
+                      icon: const Icon(PhosphorIconsFill.skipForward, size: 18),
+                      label: Text(l.clips_next),
+                    ),
+                  ]
+                : [
+                    FilledButton.icon(
+                      onPressed: _loading ? null : _play,
+                      icon: const Icon(PhosphorIconsFill.play, size: 18),
+                      label: Text(l.clips_play_all),
+                    ),
+                  ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -755,6 +907,8 @@ class _ClipShareSheetState extends State<ClipShareSheet> {
         ],
       );
 
+  bool get _canCut => (_clip.end ?? 0) - (_clip.start ?? 0) <= _maxCutSeconds;
+
   List<Widget> _link(BuildContext context) {
     final l = L.of(context)!;
     final theme = Theme.of(context);
@@ -799,6 +953,7 @@ class _ClipShareSheetState extends State<ClipShareSheet> {
         ),
       ];
     }
+    if (!_canCut) return [Text(l.clips_share_limit(_maxCutSeconds ~/ 60), style: small)];
     return [
       Text(l.clips_link_explained, style: theme.textTheme.bodyMedium),
       if (_clip.privateFeed)
@@ -867,7 +1022,9 @@ class _ClipShareSheetState extends State<ClipShareSheet> {
             icon: PhosphorIconsRegular.musicNotes,
             name: l.clips_audio,
             note: 'MP3',
-            action: _cutting
+            action: !_canCut
+                ? null
+                : _cutting
                 ? _spinner()
                 : Builder(builder: (anchor) => TextButton(onPressed: () => _shareAudio(anchor), child: Text(l.clips_save_file))),
           ),
