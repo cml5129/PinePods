@@ -503,10 +503,11 @@ mod tests {
 
     #[test]
     fn clips_need_a_length_and_a_plain_title() {
-        assert!(checked_clip(Some(5.0), Some(35.0)).is_ok());
+        assert!(checked_clip(Some(5.0), Some(35.0), true).is_ok());
         for (s, e) in [(None, None), (Some(5.0), None), (Some(5.0), Some(5.5)), (Some(0.0), Some(601.0))] {
-            assert!(checked_clip(s, e).is_err(), "{s:?} {e:?}");
+            assert!(checked_clip(s, e, true).is_err(), "{s:?} {e:?}");
         }
+        assert!(checked_clip(Some(0.0), Some(601.0), false).is_ok(), "without a link it can be a whole segment");
         assert_eq!(checked_title(Some(" a\n b\0 ")).unwrap(), "a b");
         assert_eq!(checked_title(None).unwrap(), "");
         assert!(checked_title(Some(&"x".repeat(CLIP_TITLE_MAX_CHARS + 1))).is_err());
