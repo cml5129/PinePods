@@ -6,6 +6,7 @@
 // highlighted), a per-ad Confirm/Deny review list, and a Detect-ads button.
 // Without AI on the server only the upload part is left; on servers that
 // can't store one either, the whole block hides.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
@@ -31,6 +32,12 @@ class EpisodeAiSection extends StatefulWidget {
   /// re-supply the native player if this episode is currently playing.
   final Future<void> Function() onSegmentsChanged;
 
+  /// A transcript asked for here is done.
+  final VoidCallback? onTranscribed;
+
+  /// Off where the page already says what this is.
+  final bool showTitle;
+
   const EpisodeAiSection({
     Key? key,
     required this.episode,
@@ -38,6 +45,8 @@ class EpisodeAiSection extends StatefulWidget {
     required this.pinepodsService,
     required this.onSeek,
     required this.onSegmentsChanged,
+    this.onTranscribed,
+    this.showTitle = true,
   }) : super(key: key);
 
   @override
@@ -58,12 +67,22 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
   List<SkipSegment> _adSegments = const [];
   AdAudio? _adAudio;
   List<TranscriptCue> _cues = const [];
+  // Asked for here and not done yet.
+  bool _transcribing = false;
+  bool _sawRunning = false;
+  Timer? _poll;
   bool _busy = false; // guards Detect/Transcribe/review buttons
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -93,11 +112,50 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
           _adAudio = info.adAudio;
           _pickShown();
           _loading = false;
+          if (_transcript?.status == 'running') _watch(running: true);
         });
       }
     } catch (e) {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  /// Follow the transcript being made until it's there.
+  void _watch({bool running = false}) {
+    _transcribing = true;
+    _sawRunning = running;
+    _pollAgain();
+  }
+
+  void _pollAgain() {
+    _poll?.cancel();
+    _poll = Timer(const Duration(seconds: 10), _check);
+  }
+
+  Future<void> _check() async {
+    final before = _transcript?.status;
+    try {
+      final now = (await widget.pinepodsService.getEpisodeTranscripts(widget.episode.episodeId, widget.userId,
+              isYoutube: widget.episode.isYoutube))
+          .generated;
+      if (!mounted) return;
+      final running = now?.status == 'running' || now?.status == 'pending';
+      // While it waits its turn, an old one is still there.
+      final done = now != null && !running && (_sawRunning || now.status != before);
+      setState(() {
+        _sawRunning |= running;
+        if (done) _transcribing = false;
+        _transcript = now;
+        _pickShown();
+      });
+      if (done) {
+        if (now.status == 'complete') widget.onTranscribed?.call();
+        return;
+      }
+    } catch (_) {
+      if (!mounted) return;
+    }
+    _pollAgain();
   }
 
   /// The transcript on screen: the user's own unless they switched.
@@ -279,6 +337,7 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
       final ok = await widget.pinepodsService
           .transcribeEpisode(widget.episode.episodeId, widget.userId,
               force: true, isYoutube: widget.episode.isYoutube);
+      if (ok && mounted) setState(_watch);
       _snack(ok
           ? L.current.transcription_queued
           : L.current.ai_unavailable);
@@ -316,20 +375,22 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
 
     final theme = Theme.of(context);
     final children = <Widget>[
-      const SizedBox(height: 32),
-      Row(
-        children: [
-          Icon(_aiStatus.available ? PhosphorIconsRegular.sparkle : PhosphorIconsRegular.scroll,
-              size: 20, color: theme.primaryColor),
-          const SizedBox(width: 8),
-          Text(
-            _aiStatus.available ? L.of(context)!.ai_features_title : L.of(context)!.transcript_label,
-            style: theme.textTheme.titleMedium!
-                .copyWith(fontWeight: FontWeight.bold),
-          ),
-        ],
-      ),
-      const SizedBox(height: 12),
+      if (widget.showTitle) ...[
+        const SizedBox(height: 32),
+        Row(
+          children: [
+            Icon(_aiStatus.available ? PhosphorIconsRegular.sparkle : PhosphorIconsRegular.scroll,
+                size: 20, color: theme.primaryColor),
+            const SizedBox(width: 8),
+            Text(
+              _aiStatus.available ? L.of(context)!.ai_features_title : L.of(context)!.transcript_label,
+              style: theme.textTheme.titleMedium!
+                  .copyWith(fontWeight: FontWeight.bold),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+      ],
     ];
 
     // Action buttons: detect ads / (re)transcribe.
@@ -362,7 +423,7 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
           ),
         if (_aiStatus.transcriptionReady)
           OutlinedButton.icon(
-            onPressed: _busy ? null : _transcribe,
+            onPressed: _busy || _transcribing ? null : _transcribe,
             icon: const Icon(PhosphorIconsRegular.userSound, size: 18),
             label: Text(_transcript?.status == 'complete'
                 ? L.of(context)!.re_transcribe
@@ -430,7 +491,7 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
       children.add(const SizedBox(height: 8));
       children.add(_buildTranscript(theme, plain));
     }
-    if (_transcript?.status == 'running') {
+    if (_transcribing) {
       children.add(const SizedBox(height: 12));
       children.add(Row(
         children: [
@@ -442,6 +503,10 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
           Text(L.of(context)!.transcribing),
         ],
       ));
+    } else if (_transcript?.status == 'failed') {
+      children.add(const SizedBox(height: 12));
+      children.add(Text(L.of(context)!.transcription_failed,
+          style: theme.textTheme.bodySmall!.copyWith(color: theme.colorScheme.error)));
     }
 
     return Column(

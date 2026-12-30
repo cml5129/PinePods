@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:logging/logging.dart';
+import 'package:pinepods_mobile/core/extensions.dart';
 import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/entities/pending_action.dart';
 import 'package:pinepods_mobile/repository/repository.dart';
@@ -141,7 +142,7 @@ class OfflineActionQueue {
       ));
 
   bool _isThisAccount(PendingAction a) =>
-      a.userId == settingsService.pinepodsUserId && a.payload['server'] == settingsService.pinepodsServer;
+      a.userId == settingsService.pinepodsUserId && serverAddress(a.payload['server'] as String?) == serverAddress(settingsService.pinepodsServer);
 
   /// Keep a new note until the server has it. Throws when it can't be stored.
   Future<void> addNote(ListeningNote note) async {

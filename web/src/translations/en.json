@@ -2963,6 +2963,8 @@
     "summary_note": "Written by AI from the transcript, which can be wrong.",
     "summary_yours": "Written by AI from the transcript you uploaded. Only you can see it.",
     "make_chapters": "Make chapters",
+    "show_chapters": "Show {count} chapters",
+    "needs_transcript": "Make a transcript first. The summary, chapters and answers all come from it.",
     "chapters_hint": "Divide this episode into chapters, to see what it covers and jump to it.",
     "chapters_note": "Made by AI from the transcript, which can be wrong.",
     "chapters_approximate": "They were made from another copy of the audio, so times can be off by the length of an ad.",

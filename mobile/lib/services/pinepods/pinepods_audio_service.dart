@@ -546,17 +546,6 @@ class PinepodsAudioService {
         }
       }
 
-      Future<void> loadTranscript() async {
-        try {
-          final cues = (await _pinepodsService.getEpisodeTranscripts(episodeId, userId,
-                  isYoutube: pinepodsEpisode.isYoutube))
-              .cues;
-          if (cues.isNotEmpty && stillPlaying()) transcriptCues.value = cues;
-        } catch (e) {
-          log.fine('Could not load transcript (continuing): $e');
-        }
-      }
-
       Future<void> countPlay() async {
         try {
           await _pinepodsService.incrementPlayed(userId);
@@ -573,11 +562,24 @@ class PinepodsAudioService {
         refreshSkipSegments(episodeId, userId, podcastId, isYoutube: pinepodsEpisode.isYoutube),
         episodeDetails(),
         anchorInQueue(),
-        loadTranscript(),
+        refreshTranscript(pinepodsEpisode, userId),
         countPlay(),
       ]);
     } catch (e) {
       log.fine('Applying server extras failed (continuing): $e');
+    }
+  }
+
+  /// Give the player the transcript of [episode], if that's what is playing.
+  Future<void> refreshTranscript(PinepodsEpisode episode, int userId) async {
+    bool stillPlaying() => _currentEpisodeId == episode.episodeId && _isYoutube == episode.isYoutube;
+    if (!stillPlaying()) return;
+    try {
+      final cues =
+          (await _pinepodsService.getEpisodeTranscripts(episode.episodeId, userId, isYoutube: episode.isYoutube)).cues;
+      if (cues.isNotEmpty && stillPlaying()) transcriptCues.value = cues;
+    } catch (e) {
+      log.fine('Could not load transcript (continuing): $e');
     }
   }
 

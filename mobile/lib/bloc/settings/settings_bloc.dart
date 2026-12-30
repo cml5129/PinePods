@@ -6,6 +6,7 @@ import 'package:pinepods_mobile/bloc/bloc.dart';
 import 'package:pinepods_mobile/core/environment.dart';
 import 'package:pinepods_mobile/entities/app_settings.dart';
 import 'package:pinepods_mobile/entities/search_providers.dart';
+import 'package:pinepods_mobile/core/extensions.dart';
 import 'package:pinepods_mobile/services/settings/settings_service.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/ui/themes.dart';
@@ -245,7 +246,8 @@ class SettingsBloc extends Bloc {
       _settingsService.rewindInterval = seconds;
     });
 
-    _pinepodsServer.listen((server) {
+    _pinepodsServer.listen((address) {
+      final server = serverAddress(address);
       _currentSettings = _currentSettings.copyWith(pinepodsServer: server);
       _settings.add(_currentSettings);
       _settingsService.pinepodsServer = server;
