@@ -1,10 +1,11 @@
 //! When episodes are transcribed and scanned for ads without being asked: as they arrive, or once
 //! they are in the queue of a user who only wants those (`AutoQueuedOnly`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use crate::database::DatabasePool;
 use crate::error::AppResult;
@@ -187,10 +188,89 @@ pub async fn after_queued_download(spawner: &TaskSpawner, episode_id: i32, user_
     }
 }
 
+/// Episodes that couldn't be transcribed: how often, and when to try again.
+#[derive(Default)]
+pub struct Held(Mutex<HashMap<i32, (u32, Instant)>>);
+
+impl Held {
+    fn now(&self) -> HashSet<i32> {
+        let now = Instant::now();
+        self.0.lock().unwrap().iter().filter(|(_, (_, until))| *until > now).map(|(id, _)| *id).collect()
+    }
+
+    fn failed(&self, episode_id: i32) {
+        let mut held = self.0.lock().unwrap();
+        let failures = held.get(&episode_id).map_or(0, |(n, _)| *n) + 1;
+        held.insert(episode_id, (failures, Instant::now() + hold_for(failures)));
+    }
+
+    fn done(&self, episode_id: i32) {
+        self.0.lock().unwrap().remove(&episode_id);
+    }
+}
+
+/// An hour after the first failure, twice as long after each one, up to a day.
+fn hold_for(failures: u32) -> Duration {
+    Duration::from_secs(3600 * (1 << failures.saturating_sub(1).min(5))).min(Duration::from_secs(24 * 3600))
+}
+
+/// The scheduled run: transcribe the episodes that podcasts with `AutoTranscribeOlder` have without
+/// a transcript, one at a time and newest first. That is their back catalogue, and new episodes
+/// whose transcription failed or was cut short. A failure ends the run, as the next episode would
+/// likely fail too; the next run goes on with another one.
+pub async fn transcribe_older(db: &DatabasePool, held: &Held) -> AppResult<()> {
+    let mut seen = HashSet::new();
+    // Read again after each episode, for changed settings and new episodes.
+    while ai_client::transcription_active(db).await {
+        let waiting = held.now();
+        let due = older_episodes(db).await?;
+        let Some(episode_id) = due.into_iter().find(|id| !seen.contains(id) && !waiting.contains(id)) else { break };
+        seen.insert(episode_id);
+        let media = MediaRef::Episode(episode_id);
+        match ai_client::retry_if_interrupted(|| transcription::transcribe_episode(db, media, false, None, |_| {})).await {
+            Ok(()) => {
+                held.done(episode_id);
+                info!("Transcribed older {}", media);
+            }
+            Err(e) => {
+                held.failed(episode_id);
+                warn!("Transcription of older {} failed: {}", media, e);
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn older_episodes(db: &DatabasePool) -> AppResult<Vec<i32>> {
+    Ok(fetch_all!(
+        db,
+        r#"SELECT e.episodeid AS episodeid FROM "Episodes" e
+           WHERE EXISTS (SELECT 1 FROM "Podcasts" p WHERE p.feedid = e.feedid AND p.autotranscribe = TRUE
+                         AND p.autotranscribeolder = TRUE AND p.autoqueuedonly = FALSE)
+             AND NOT EXISTS (SELECT 1 FROM "EpisodeTranscripts" t WHERE t.episodeid = e.episodeid
+                             AND t.source = 'generated' AND t.status IN ('complete', 'running', 'pending'))
+           ORDER BY e.episodepubdate DESC, e.episodeid DESC"#,
+        [],
+        |r| r.int("episodeid")? as i32
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::services::ai_settings::AutoDefaults;
+
+    #[test]
+    fn failed_episodes_wait_longer_each_time() {
+        let hours: Vec<u64> = [1, 2, 3, 5, 6, 100].map(|n| hold_for(n).as_secs() / 3600).into();
+        assert_eq!(hours, [1, 2, 4, 16, 24, 24]);
+        let held = Held::default();
+        held.failed(7);
+        assert!(held.now().contains(&7));
+        held.done(7);
+        assert!(held.now().is_empty());
+    }
 
     fn subscription(user_id: i32, on: bool, queued_only: bool, queued: bool) -> Subscription {
         Subscription { user_id, transcribe: on, detect_ads: on, queued_only, auto_download: false, queued }

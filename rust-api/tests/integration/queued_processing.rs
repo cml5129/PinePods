@@ -61,7 +61,7 @@ async fn setup() -> (TestApp, TestUser, i32) {
 async fn a_queued_episode_is_downloaded_transcribed_and_scanned_once() {
     let (app, user, pod) = setup().await;
     let set = auto_transcribe(&app, &user, pod, json!({ "enabled": true, "queued_only": true })).await;
-    assert_eq!(set, json!({ "enabled": true, "queued_only": true }));
+    assert_eq!(set, json!({ "enabled": true, "queued_only": true, "older": false }));
     let set = auto_transcribe(&app, &user, pod, json!({ "enabled": true })).await;
     assert_eq!(set["queued_only"], true, "older apps don't send it, and don't reset it");
     auto_ads(&app, &user, pod).await;
@@ -209,4 +209,58 @@ async fn queued_videos_follow_the_same_settings() {
     queue(&app, &user, "queue_pod", fresh).await;
     wait_for_ads(&app, &user, fresh).await;
     assert_eq!(count(&app, r#"SELECT COUNT(*) FROM "EpisodeTranscripts""#.into()).await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn older_episodes_are_transcribed_and_divided_only_when_the_podcast_asks_for_them() {
+    use pinepods_api::services::auto_processing::{transcribe_older, Held};
+    let app = TestApp::new().await;
+    let (url, _) = start_llm_mock().await;
+    save(&app, remote_backends(&url)).await;
+    let user = app.user("listener").await;
+    let pod = app.subscribe(&user, &app.feed("ads.xml", &feed(&app, 3)), 3).await;
+    let mut episodes = Vec::new();
+    for n in 1..=3 {
+        episodes.push(MediaRef::Episode(app.episode_id(&user, pod, &format!("Episode {n}")).await));
+    }
+    let made = || count(&app, r#"SELECT COUNT(*) FROM "EpisodeTranscripts" WHERE Status = 'complete'"#.into());
+    let held = Held::default();
+    let run = || async { transcribe_older(&app.state.db_pool, &held).await.unwrap() };
+
+    auto_transcribe(&app, &user, pod, json!({ "enabled": true })).await;
+    run().await;
+    assert_eq!(made().await, 0, "only new ones unless asked");
+    auto_transcribe(&app, &user, pod, json!({ "enabled": true, "queued_only": true, "older": true })).await;
+    run().await;
+    assert_eq!(made().await, 0, "only queued ones");
+
+    // One whose audio can't be fetched is left for later, and doesn't keep the others waiting.
+    let gone = format!(r#"UPDATE "Episodes" SET EpisodeURL = '{url}/gone.mp3' WHERE EpisodeID = {}"#, episodes[2].id());
+    exec(&app, &gone).await;
+    auto_transcribe(&app, &user, pod, json!({ "enabled": true, "queued_only": false })).await;
+    let set = auto_transcribe(&app, &user, pod, json!({ "enabled": true })).await;
+    assert_eq!(set, json!({ "enabled": true, "queued_only": false, "older": true }), "kept when not sent");
+    run().await;
+    assert_eq!(made().await, 0);
+    run().await;
+    assert_eq!(made().await, 2);
+    for media in &episodes[..2] {
+        assert_eq!(transcript(&app, &user, *media).await["status"], "complete");
+    }
+    run().await;
+    assert_eq!(made().await, 2, "nothing is done twice");
+
+    // Old transcripts get chapters too, but only for such a podcast.
+    exec(&app, r#"UPDATE "EpisodeTranscripts" SET CreatedAt = '2020-01-01 00:00:00'"#).await;
+    let since = chrono::Utc::now().naive_utc() - chrono::Duration::days(2);
+    let due = || async { app.state.db_pool.episodes_to_divide(since).await.unwrap().len() };
+    assert_eq!(due().await, 2);
+    let add = format!(
+        r#"INSERT INTO "EpisodeChapters" (EpisodeID, UserID, Source, SourceVersion, Chapters, CreatedAt) VALUES ({}, NULL, 'generated', 'v', '[]', '2020-01-01 00:00:00')"#,
+        episodes[0].id()
+    );
+    exec(&app, &add).await;
+    assert_eq!(due().await, 1, "not those that have them");
+    auto_transcribe(&app, &user, pod, json!({ "enabled": true, "older": false })).await;
+    assert_eq!(due().await, 0);
 }

@@ -904,6 +904,7 @@
     "auto_when": "Which episodes",
     "auto_when_desc": "Applies to transcription and ad detection. Playing an episode adds it to the queue. When ads are detected on a queued episode, it is downloaded to the server first.",
     "auto_when_new": "Every new episode",
+    "auto_when_all": "Every episode, older ones too",
     "auto_when_queued": "Only episodes added to the queue",
     "ad_skip_auto_activate_desc": "Skip detected ads automatically (off = confirm each on the episode page first)",
     "silence_trim_updated": "Silence trim settings updated.",

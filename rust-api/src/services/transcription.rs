@@ -646,31 +646,35 @@ pub async fn get_episode_transcript_srt(
 }
 
 /// Update a podcast's auto-transcribe opt-in (owner-scoped, like the silence-trim setter), and
-/// whether its automatic transcripts and ad detection are only for queued episodes; `None` keeps
-/// that.
+/// whether its automatic transcripts and ad detection are only for queued episodes, or also for the
+/// ones already there; `None` keeps that.
 pub async fn set_auto_transcribe(
     db_pool: &DatabasePool,
     podcast_id: i32,
     user_id: i32,
     enabled: bool,
     queued_only: Option<bool>,
+    older: Option<bool>,
 ) -> AppResult<()> {
     execute!(
         db_pool,
-        r#"UPDATE "Podcasts" SET autotranscribe = $1, autoqueuedonly = COALESCE($2, autoqueuedonly)
-           WHERE podcastid = $3 AND userid = $4"#,
-        [enabled, queued_only, podcast_id, user_id]
+        r#"UPDATE "Podcasts" SET autotranscribe = $1, autoqueuedonly = COALESCE($2, autoqueuedonly),
+                  autotranscribeolder = COALESCE($3, autotranscribeolder)
+           WHERE podcastid = $4 AND userid = $5"#,
+        [enabled, queued_only, older, podcast_id, user_id]
     );
     Ok(())
 }
 
-/// A podcast's auto-transcribe setting, and whether it is only for queued episodes.
-pub async fn get_auto_transcribe(db_pool: &DatabasePool, podcast_id: i32) -> AppResult<(bool, bool)> {
+/// A podcast's auto-transcribe setting, whether it is only for queued episodes, and whether it also
+/// covers the ones already there.
+pub async fn get_auto_transcribe(db_pool: &DatabasePool, podcast_id: i32) -> AppResult<(bool, bool, bool)> {
     Ok(fetch_optional!(
         db_pool,
-        r#"SELECT autotranscribe AS enabled, autoqueuedonly AS queuedonly FROM "Podcasts" WHERE podcastid = $1"#,
+        r#"SELECT autotranscribe AS enabled, autoqueuedonly AS queuedonly, autotranscribeolder AS older
+           FROM "Podcasts" WHERE podcastid = $1"#,
         [podcast_id],
-        |r| (r.flag("enabled")?, r.flag("queuedonly")?)
+        |r| (r.flag("enabled")?, r.flag("queuedonly")?, r.flag("older")?)
     )
     .unwrap_or_default())
 }

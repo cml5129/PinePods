@@ -4129,6 +4129,9 @@ pub struct AutoTranscribeRequest {
     pub enabled: bool,
     /// Only episodes in the queue rather than every new one.
     pub queued_only: bool,
+    /// Every new one, and those already there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub older: Option<bool>,
 }
 
 /// A podcast's own auto-transcribe setting.
@@ -4138,6 +4141,9 @@ pub struct AutoTranscribe {
     pub enabled: bool,
     #[serde(default)]
     pub queued_only: bool,
+    /// `None` when the server doesn't have it.
+    #[serde(default)]
+    pub older: Option<bool>,
 }
 
 pub async fn call_get_auto_transcribe(

@@ -31,6 +31,7 @@ pub enum JobKind {
     SponsorBlock,
     Chapters,
     Backup,
+    OlderTranscripts,
 }
 
 impl JobKind {
@@ -44,6 +45,7 @@ impl JobKind {
             JobKind::SponsorBlock => "SponsorBlock check",
             JobKind::Chapters => "chapters",
             JobKind::Backup => "backup",
+            JobKind::OlderTranscripts => "transcription of older episodes",
         }
     }
 }
@@ -51,7 +53,7 @@ impl JobKind {
 /// At most one run per job kind at a time; a run that would overlap the previous one is skipped.
 #[derive(Default)]
 pub struct SingleFlight {
-    running: [AtomicBool; 8],
+    running: [AtomicBool; 9],
 }
 
 impl SingleFlight {
@@ -221,6 +223,16 @@ impl BackgroundScheduler {
             })
         })?;
 
+        // Transcribe the older episodes of podcasts that want that. A run goes on until all are done.
+        let older_state = app_state.clone();
+        let held = Arc::new(crate::services::auto_processing::Held::default());
+        let older_job = Job::new_async("50 1/5 * * * *", move |_uuid, _l| {
+            let (state, held) = (older_state.clone(), held.clone());
+            Box::pin(async move {
+                guarded(JobKind::OlderTranscripts, crate::services::auto_processing::transcribe_older(&state.db_pool, &held)).await;
+            })
+        })?;
+
         // Add jobs to scheduler
         self.scheduler.add(refresh_job).await?;
         self.scheduler.add(sync_job).await?;
@@ -233,6 +245,7 @@ impl BackgroundScheduler {
         self.scheduler.add(transcripts_job).await?;
         self.scheduler.add(sponsorblock_job).await?;
         self.scheduler.add(chapters_job).await?;
+        self.scheduler.add(older_job).await?;
 
         // A public demo deletes its visitors' accounts once their session is over.
         if app_state.config.demo.enabled {
