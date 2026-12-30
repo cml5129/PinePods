@@ -402,9 +402,12 @@ async fn refresh_feed_group(
             } else {
                 group.iter().filter_map(|i| i.feed_cutoff).max()
             };
-            // A feed's first import (when the one that comes with subscribing was cut short) is its
-            // back catalogue, not new episodes: nobody asked to have all of it downloaded.
-            let first_import = rep.content_hash.is_none() && !state.db_pool.feed_has_episodes(rep.podcast_id).await.unwrap_or(true);
+            // A feed's first import (when the one that comes with subscribing was cut short, or its
+            // address changed) is its back catalogue, not new episodes: nobody asked to have all of
+            // it downloaded.
+            let first_import = rep.content_hash.is_none()
+                && (!state.db_pool.feed_has_episodes(rep.podcast_id).await.unwrap_or(true)
+                    || state.db_pool.feed_never_read(rep.podcast_id).await.unwrap_or(false));
             let all_applied = match state.db_pool.apply_parsed_episodes(rep.podcast_id, &parsed, &artwork, cutoff, !first_import).await {
                 Ok(new_eps) => {
                     if !new_eps.is_empty() {

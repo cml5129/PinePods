@@ -149,6 +149,117 @@ impl DatabasePool {
         Ok(Some(feed_id))
     }
 
+    /// Give a subscription's feed the address and credentials the subscription now has, so its
+    /// episodes (and their transcripts, progress and clips) stay with it. Leaves the feed alone
+    /// when someone else follows it too, or when the new address already has a feed: `link_feed`
+    /// moves the subscription there instead. Returns whether the feed was changed.
+    pub async fn readdress_feed(&self, podcast_id: i32) -> AppResult<bool> {
+        type Sub = (Option<String>, Option<String>, Option<String>, i32, Option<i32>);
+        let sub: Option<Sub> = dialect_match!(self, {
+            pg(pool) => {
+                q::query_as(r#"SELECT feedurl, username, password, userid, feedid FROM "Podcasts" WHERE podcastid = $1"#)
+                    .bind(podcast_id)
+                    .fetch_optional(pool)
+                    .await?
+            },
+            mysql(pool) => {
+                sqlx::query_as("SELECT FeedURL, Username, Password, UserID, FeedID FROM Podcasts WHERE PodcastID = ?")
+                    .bind(podcast_id)
+                    .fetch_optional(pool)
+                    .await?
+            },
+        });
+        let Some((Some(url), username, password, user_id, Some(feed_id))) = sub else { return Ok(false) };
+        if url.is_empty() {
+            return Ok(false);
+        }
+        let key = credential_key(&url, username.as_deref(), password.as_deref(), user_id);
+        let hash = url_hash(&url);
+        // The refresh state belongs to the old address. Without it, `feed_never_read` holds until the
+        // next refresh.
+        let changed = dialect_match!(self, {
+            pg(pool) => {
+                q::query(
+                    r#"UPDATE "Feeds" SET feedurl = $1, feedurlhash = $2, credentialkey = $3, feedetag = NULL,
+                              feedlastmodified = NULL, feedcontenthash = NULL, refreshnotbefore = NULL, nextrefreshat = NOW(),
+                              consecutivefailures = 0, lasterrormessage = NULL, failingsince = NULL, lasterrorkind = NULL,
+                              lastrefreshsuccess = NULL
+                       WHERE feedid = $4 AND (feedurlhash <> $2 OR credentialkey <> $3)
+                         AND NOT EXISTS (SELECT 1 FROM "Podcasts" p WHERE p.feedid = $4 AND p.podcastid <> $5)
+                         AND NOT EXISTS (SELECT 1 FROM "Feeds" o WHERE o.feedurlhash = $2 AND o.credentialkey = $3)"#,
+                )
+                .bind(&url)
+                .bind(&hash)
+                .bind(&key)
+                .bind(feed_id)
+                .bind(podcast_id)
+                .execute(pool)
+                .await?
+                .rows_affected()
+            },
+            mysql(pool) => {
+                // IGNORE: an address that already has a feed breaks the unique key, and changes nothing.
+                sqlx::query(
+                    "UPDATE IGNORE Feeds SET FeedURL = ?, FeedURLHash = ?, CredentialKey = ?, FeedETag = NULL,
+                            FeedLastModified = NULL, FeedContentHash = NULL, RefreshNotBefore = NULL, NextRefreshAt = NOW(),
+                            ConsecutiveFailures = 0, LastErrorMessage = NULL, FailingSince = NULL, LastErrorKind = NULL,
+                            LastRefreshSuccess = NULL
+                     WHERE FeedID = ? AND (FeedURLHash <> ? OR CredentialKey <> ?)
+                       AND NOT EXISTS (SELECT 1 FROM Podcasts p WHERE p.FeedID = ? AND p.PodcastID <> ?)",
+                )
+                .bind(&url)
+                .bind(&hash)
+                .bind(&key)
+                .bind(feed_id)
+                .bind(&hash)
+                .bind(&key)
+                .bind(feed_id)
+                .bind(podcast_id)
+                .execute(pool)
+                .await?
+                .rows_affected()
+            },
+        }) > 0;
+        if changed {
+            dialect_match!(self, {
+                pg(pool) => {
+                    q::query(r#"UPDATE "Podcasts" SET feedetag = NULL, feedlastmodified = NULL, feedcontenthash = NULL WHERE podcastid = $1"#)
+                        .bind(podcast_id)
+                        .execute(pool)
+                        .await?;
+                },
+                mysql(pool) => {
+                    sqlx::query("UPDATE Podcasts SET FeedETag = NULL, FeedLastModified = NULL, FeedContentHash = NULL WHERE PodcastID = ?")
+                        .bind(podcast_id)
+                        .execute(pool)
+                        .await?;
+                },
+            });
+        }
+        Ok(changed)
+    }
+
+    /// Whether nothing was read from the feed's address yet: it's new, or `readdress_feed` just
+    /// changed it.
+    pub async fn feed_never_read(&self, podcast_id: i32) -> AppResult<bool> {
+        let feed_id = self.feed_of_podcast(podcast_id).await?;
+        let unread: Option<i32> = dialect_match!(self, {
+            pg(pool) => {
+                q::query_scalar(r#"SELECT feedid FROM "Feeds" WHERE feedid = $1 AND feedcontenthash IS NULL AND lastrefreshsuccess IS NULL"#)
+                    .bind(feed_id)
+                    .fetch_optional(pool)
+                    .await?
+            },
+            mysql(pool) => {
+                sqlx::query_scalar("SELECT FeedID FROM Feeds WHERE FeedID = ? AND FeedContentHash IS NULL AND LastRefreshSuccess IS NULL")
+                    .bind(feed_id)
+                    .fetch_optional(pool)
+                    .await?
+            },
+        });
+        Ok(unread.is_some())
+    }
+
     /// The feed a subscription's episodes belong to, linking it first if it isn't yet.
     pub async fn feed_of_podcast(&self, podcast_id: i32) -> AppResult<i32> {
         let current: Option<Option<i32>> = dialect_match!(self, {
