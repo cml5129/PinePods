@@ -22,7 +22,6 @@ import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
 import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:pinepods_mobile/services/notes/listening_notes_store.dart';
 import 'package:pinepods_mobile/entities/listening_note.dart';
-import 'package:pinepods_mobile/services/ask/ask_service.dart';
 import 'package:pinepods_mobile/ui/pinepods/ask.dart';
 import 'package:pinepods_mobile/ui/pinepods/playing_ai_menu.dart';
 import 'package:pinepods_mobile/ui/pinepods/clips.dart';
@@ -983,41 +982,27 @@ class _ActionRow extends StatelessWidget {
   }
 }
 
-/// Opens what AI can do with the playing episode, while the server has any.
-class _AiAction extends StatefulWidget {
+/// Opens what AI can do with the playing episode. Also there without AI on the server: the menu
+/// says how to get it.
+class _AiAction extends StatelessWidget {
   final Color accent;
 
   const _AiAction({required this.accent});
 
   @override
-  State<_AiAction> createState() => _AiActionState();
-}
-
-class _AiActionState extends State<_AiAction> {
-  @override
-  void initState() {
-    super.initState();
-    // An admin may just have set it up.
-    unawaited(AskService.instance.refresh());
-  }
-
-  @override
-  Widget build(BuildContext context) => ValueListenableBuilder<AskFeature>(
-        valueListenable: AskService.instance.feature,
-        builder: (context, feature, _) => !feature.ai || playingNoteTarget() == null
-            ? const SizedBox.shrink()
-            : _Action(
-                label: L.of(context)!.ai_menu_label,
-                semanticLabel: L.of(context)!.ai_features_title,
-                accent: widget.accent,
-                icon: const Icon(PhosphorIconsRegular.sparkle, size: 22),
-                onTap: () => _showDraggableSheet(
-                  context,
-                  title: L.of(context)!.ai_features_title,
-                  builder: (context, controller) => PlayingAiMenu(controller: controller),
-                ),
-              ),
-      );
+  Widget build(BuildContext context) => playingNoteTarget() == null
+      ? const SizedBox.shrink()
+      : _Action(
+          label: L.of(context)!.ai_menu_label,
+          semanticLabel: L.of(context)!.ai_features_title,
+          accent: accent,
+          icon: const Icon(PhosphorIconsRegular.sparkle, size: 22),
+          onTap: () => _showDraggableSheet(
+            context,
+            title: L.of(context)!.ai_features_title,
+            builder: (context, controller) => PlayingAiMenu(controller: controller),
+          ),
+        );
 }
 
 class _Action extends StatelessWidget {

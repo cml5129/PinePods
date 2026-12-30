@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/entities/pinepods_episode.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
+import 'package:pinepods_mobile/services/ask/ask_service.dart';
 import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:pinepods_mobile/ui/pinepods/ask.dart';
 import 'package:pinepods_mobile/ui/pinepods/episode_ai_section.dart';
@@ -34,6 +35,8 @@ class _PlayingAiMenuState extends State<PlayingAiMenu> {
   void initState() {
     super.initState();
     _userId = Provider.of<SettingsBloc>(context, listen: false).currentSettings.pinepodsUserId;
+    // An admin may just have set it up.
+    unawaited(AskService.instance.refresh());
     unawaited(_load());
   }
 
@@ -92,6 +95,15 @@ class _PlayingAiMenuState extends State<PlayingAiMenu> {
           children: [
             Text(episode.episodeTitle, maxLines: 2, overflow: TextOverflow.ellipsis),
             const SizedBox(height: 16),
+            ValueListenableBuilder<AskFeature>(
+              valueListenable: AskService.instance.feature,
+              builder: (context, feature, _) => feature.ai
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: Text(L.of(context)!.ai_not_set_up),
+                    ),
+            ),
             EpisodeAiSection(
               episode: episode,
               userId: _userId!,

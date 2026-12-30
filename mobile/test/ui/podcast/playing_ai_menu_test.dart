@@ -1,5 +1,5 @@
-// The AI button of the full-screen player: there while the server has AI, and it brings what the
-// episode page has for the playing episode.
+// The AI menu of the full-screen player: what the episode page has for the playing episode, or how
+// to get it.
 
 import 'dart:convert';
 
@@ -159,17 +159,22 @@ void main() {
         }, () => MockClient(handle)),
       );
 
-  testMenu('without AI on the server there is no button', (tester) async {
+  testMenu('without AI on the server the menu says how to get it', (tester) async {
     status = {'available': false};
     await open(tester);
-    expect(find.text('AI'), findsNothing);
-    expect(find.text('Up\nNext'), findsOneWidget);
+    await tester.tap(find.text('AI'));
+    await settle(tester);
+    expect(find.textContaining("AI isn't set up"), findsOneWidget);
+    expect(find.text('Transcribe'), findsNothing);
   });
 
-  testMenu('transcription alone is enough for the button', (tester) async {
+  testMenu('transcription alone can be used', (tester) async {
     status = {'available': true, 'transcription_ready': true, 'ask_ready': false};
     await open(tester);
-    expect(find.text('AI'), findsOneWidget);
+    await tester.tap(find.text('AI'));
+    await settle(tester);
+    expect(find.textContaining("AI isn't set up"), findsNothing);
+    expect(find.text('Transcribe'), findsOneWidget);
   });
 
   testMenu('an untracked episode has no button', (tester) async {

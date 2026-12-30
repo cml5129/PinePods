@@ -554,6 +554,7 @@
   "auto_play_next_disabled": "Auto-play next disabled",
   "ai_features_title": "AI Features",
   "ai_menu_label": "AI",
+  "ai_not_set_up": "AI isn't set up on your server yet, or it's turned off. An admin can set it up in the web player, under Settings, then AI.",
   "auto_transcribe": "Auto-transcribe",
   "auto_transcribe_description": "Transcribe new episodes automatically as they arrive.",
   "auto_queued_only": "Only queued episodes",
