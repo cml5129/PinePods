@@ -6,6 +6,7 @@ use crate::components::gen_funcs::format_time_rm_hour;
 use crate::components::clips::ClipButton;
 use crate::components::listening_notes::{spans, use_item_notes, MarkButton};
 use crate::components::people::{PeopleLayout, PeopleStrip};
+use crate::components::player_ai::{AiButton, AiMenu};
 use crate::requests::notes_req::NoteTarget;
 use crate::components::hls;
 use crate::components::player_ui::{ProgressLine, SeekBar, SpeedControl, VolumeControl};
@@ -13,7 +14,7 @@ use crate::requests::people_req::call_get_episode_people;
 use crate::requests::episode::Episode;
 use crate::requests::setting_reqs::call_get_default_volume;
 use crate::requests::pod_req::call_get_episode_id;
-use crate::requests::pod_req::FetchPodcasting2DataRequest;
+use crate::requests::pod_req::{AiStatus, FetchPodcasting2DataRequest};
 use crate::requests::pod_req::{
     call_check_episode_in_db, call_fetch_podcasting_2_data,
     call_get_episode_skip_segments, skip_target,
@@ -462,6 +463,8 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                                     let transcripts = response.transcripts.clone(); // Clone transcripts to avoid move issue
                                     dispatch.reduce_mut(|state| {
                                         state.episode_chapters = Some(chapters);
+                                        state.episode_chapters_from = response.chapters_source;
+                                        state.episode_chapters_approximate = response.chapters_approximate;
                                         state.episode_transcript = Some(transcripts);
                                     });
                                 }
@@ -1175,6 +1178,8 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
     }
 
     let page_state = use_state(|| PageState::Hidden);
+    // The AI menu, while it's open.
+    let ai_menu = use_state(|| None::<AiStatus>);
 
     let on_close_modal = {
         let page_state = page_state.clone();
@@ -1412,6 +1417,23 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                 _ => html! {},
                 }
             }
+            if let Some(status) = (*ai_menu).clone().filter(|_| episode_in_db) {
+                <AiMenu key={format!("{}-{}", audio_props.episode_id, audio_props.is_youtube)} {status}
+                    episode={Episode {
+                        episodeid: audio_props.episode_id,
+                        is_youtube: audio_props.is_youtube,
+                        episodetitle: audio_props.title.clone(),
+                        ..audio_props.episode.clone()
+                    }}
+                    on_close={{ let ai_menu = ai_menu.clone(); Callback::from(move |_: ()| ai_menu.set(None)) }}
+                    on_chapters={{
+                        let (ai_menu, page_state) = (ai_menu.clone(), page_state.clone());
+                        Callback::from(move |_: ()| {
+                            ai_menu.set(None);
+                            page_state.set(PageState::Shown);
+                        })
+                    }} />
+            }
             <div class={audio_bar_class} ref={container_ref.clone()}>
                 // Blurred backdrop + overlay (only visible when expanded)
                 <div class="player-fs-backdrop"
@@ -1566,6 +1588,8 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                                                 }
                                             } else { html! {} }
                                         }
+                                        <AiButton episode_id={audio_props.episode_id}
+                                            on_open={{ let ai_menu = ai_menu.clone(); Callback::from(move |status| ai_menu.set(Some(status))) }} />
                                         </>
                                     }
                                 } else { html! {} }

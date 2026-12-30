@@ -6,6 +6,7 @@
 // highlighted), a per-ad Confirm/Deny review list, and a Detect-ads button.
 // Without AI on the server only the upload part is left; on servers that
 // can't store one either, the whole block hides.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
@@ -31,6 +32,12 @@ class EpisodeAiSection extends StatefulWidget {
   /// re-supply the native player if this episode is currently playing.
   final Future<void> Function() onSegmentsChanged;
 
+  /// Without the parts for uploading a transcript, where only AI is offered.
+  final bool showUpload;
+
+  /// Told whether there is a transcript, once that's known and when it changes.
+  final ValueChanged<bool>? onTranscript;
+
   const EpisodeAiSection({
     Key? key,
     required this.episode,
@@ -38,6 +45,8 @@ class EpisodeAiSection extends StatefulWidget {
     required this.pinepodsService,
     required this.onSeek,
     required this.onSegmentsChanged,
+    this.showUpload = true,
+    this.onTranscript,
   }) : super(key: key);
 
   @override
@@ -60,10 +69,59 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
   List<TranscriptCue> _cues = const [];
   bool _busy = false; // guards Detect/Transcribe/review buttons
 
+  static const _pollEvery = Duration(seconds: 5);
+  Timer? _poll;
+  // Asked for here; the server only stores a status once it has started.
+  bool _transcriptAsked = false;
+  bool? _toldTranscript;
+
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  bool get _transcribing =>
+      _transcriptAsked || _transcript?.status == 'running' || _transcript?.status == 'pending';
+
+  /// Look for the transcript until the server has made it.
+  void _watchTranscript() {
+    _poll?.cancel();
+    if (_transcribing) _poll = Timer(_pollEvery, _checkTranscript);
+  }
+
+  Future<void> _checkTranscript() async {
+    final before = _transcript?.status;
+    StoredTranscript? now;
+    try {
+      now = (await widget.pinepodsService.getEpisodeTranscripts(
+              widget.episode.episodeId, widget.userId, isYoutube: widget.episode.isYoutube))
+          .generated;
+    } catch (_) {}
+    if (!mounted) return;
+    // No answer comes back as no transcript; keep what's known.
+    if (now != null) {
+      setState(() {
+        if (now!.status != before) _transcriptAsked = false;
+        _transcript = now;
+        _pickShown();
+      });
+      _tellTranscript();
+    }
+    _watchTranscript();
+  }
+
+  void _tellTranscript() {
+    final has = _uploaded != null || _transcript?.status == 'complete';
+    if (has == _toldTranscript) return;
+    _toldTranscript = has;
+    widget.onTranscript?.call(has);
   }
 
   Future<void> _load() async {
@@ -94,6 +152,8 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
           _pickShown();
           _loading = false;
         });
+        _tellTranscript();
+        _watchTranscript();
       }
     } catch (e) {
       if (mounted) setState(() => _loading = false);
@@ -279,6 +339,11 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
       final ok = await widget.pinepodsService
           .transcribeEpisode(widget.episode.episodeId, widget.userId,
               force: true, isYoutube: widget.episode.isYoutube);
+      // One that's being replaced stays until the new one is there.
+      if (ok && mounted && _transcript?.status != 'complete') {
+        setState(() => _transcriptAsked = true);
+        _watchTranscript();
+      }
       _snack(ok
           ? L.current.transcription_queued
           : L.current.ai_unavailable);
@@ -310,7 +375,7 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
     if (_loading) {
       return const SizedBox.shrink();
     }
-    if (!_aiStatus.available && !_canUpload && _uploaded == null) {
+    if (!_aiStatus.available && (!widget.showUpload || (!_canUpload && _uploaded == null))) {
       return const SizedBox.shrink();
     }
 
@@ -362,13 +427,13 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
           ),
         if (_aiStatus.transcriptionReady)
           OutlinedButton.icon(
-            onPressed: _busy ? null : _transcribe,
+            onPressed: _busy || _transcribing ? null : _transcribe,
             icon: const Icon(PhosphorIconsRegular.userSound, size: 18),
             label: Text(_transcript?.status == 'complete'
                 ? L.of(context)!.re_transcribe
                 : L.of(context)!.transcribe),
           ),
-        if (_canUpload)
+        if (_canUpload && widget.showUpload)
           OutlinedButton.icon(
             onPressed: _busy ? null : _upload,
             icon: const Icon(PhosphorIconsRegular.uploadSimple, size: 18),
@@ -376,7 +441,7 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
                 ? L.of(context)!.upload_transcript
                 : L.of(context)!.replace_transcript),
           ),
-        if (_uploaded != null)
+        if (_uploaded != null && widget.showUpload)
           OutlinedButton.icon(
             onPressed: _busy ? null : _removeUpload,
             icon: const Icon(PhosphorIconsRegular.trash, size: 18),
@@ -385,7 +450,7 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
       ],
     ));
 
-    if (_canUpload && _uploaded == null) {
+    if (_canUpload && widget.showUpload && _uploaded == null) {
       children.add(const SizedBox(height: 8));
       children.add(Text(L.of(context)!.upload_transcript_hint, style: theme.textTheme.bodySmall));
     }
@@ -430,7 +495,7 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
       children.add(const SizedBox(height: 8));
       children.add(_buildTranscript(theme, plain));
     }
-    if (_transcript?.status == 'running') {
+    if (_transcribing) {
       children.add(const SizedBox(height: 12));
       children.add(Row(
         children: [
@@ -442,6 +507,12 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
           Text(L.of(context)!.transcribing),
         ],
       ));
+    }
+
+    if (_transcript?.status == 'failed' && !_transcribing) {
+      children.add(const SizedBox(height: 12));
+      children.add(Text(L.of(context)!.transcription_failed,
+          style: theme.textTheme.bodySmall!.copyWith(color: theme.colorScheme.error)));
     }
 
     return Column(

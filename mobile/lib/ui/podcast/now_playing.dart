@@ -30,6 +30,7 @@ import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/services/podcast/podcast_service.dart';
 import 'package:pinepods_mobile/entities/transcript.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
+import 'package:pinepods_mobile/ui/pinepods/player_ai.dart';
 import 'package:pinepods_mobile/ui/pinepods/podcast_nav.dart';
 import 'package:pinepods_mobile/ui/podcast/person_avatar.dart';
 import 'package:pinepods_mobile/ui/podcast/pinepods_up_next_view.dart';
@@ -320,6 +321,14 @@ class _Header extends StatelessWidget {
                     icon: Icon(PhosphorIconsRegular.flag, color: neutral, size: 24),
                     onPressed: () => markCurrentMoment(context),
                   ),
+          ),
+          PlayerAiButton(
+            color: neutral,
+            onOpen: () => _showDraggableSheet(
+              context,
+              title: L.of(context)!.ai_features_title,
+              builder: (context, controller) => PlayerAiMenu(controller: controller),
+            ),
           ),
           const RemoteDevicesButton(),
           PopupMenuButton<String>(

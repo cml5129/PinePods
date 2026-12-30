@@ -19,6 +19,7 @@ pub(crate) mod transcript_hits;
 pub(crate) mod transcript_tools;
 pub(crate) mod transcript_upload;
 pub(crate) mod people;
+pub(crate) mod player_ai;
 pub(crate) mod player_ui;
 pub mod plugin_ui;
 pub(crate) mod podcast_order;

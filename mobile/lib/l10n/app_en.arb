@@ -3344,6 +3344,8 @@
   "ask_chapters_hint": "Divide this episode into chapters, to see what it covers and jump to it.",
   "ask_chapters_note": "Made by AI from the transcript, which can be wrong. Times can be a little off when ads differ.",
   "ask_chapters_again": "Make them again",
+  "transcription_failed": "The transcript couldn't be made. Try again.",
+  "ask_needs_transcript": "Make a transcript first. The summary, chapters and answers all come from it.",
   "ask_episode": "Ask about this episode",
   "ask_podcast": "Ask about this podcast",
   "ask_catch_up": "Catch me up",
