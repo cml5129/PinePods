@@ -44,10 +44,11 @@ class MobileSettingsService extends SettingsService {
   }
 
   @override
-  String? get pinepodsServer => _sharedPreferences.getString('pinepods_server');
+  String? get pinepodsServer => serverAddress(_sharedPreferences.getString('pinepods_server'));
 
   @override
-  set pinepodsServer(String? value) {
+  set pinepodsServer(String? address) {
+    final value = serverAddress(address);
     if (value == null) {
       _sharedPreferences.remove('pinepods_server');
     } else {

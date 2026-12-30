@@ -27,6 +27,10 @@ extension IterableExtensions<E> on Iterable<E> {
   }
 }
 
+/// A server's address as paths are put after it: signing in with a slash at the end is fine, but
+/// `//api` isn't found.
+String? serverAddress(String? address) => address?.trim().replaceFirst(RegExp(r'/+$'), '');
+
 /// Which http URLs [ExtString.forceHttps] leaves alone.
 class HttpsUpgrade {
   HttpsUpgrade._();
