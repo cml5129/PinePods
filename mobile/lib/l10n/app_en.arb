@@ -1353,6 +1353,7 @@
   "transcribe": "Transcribe",
   "detected_ads": "Detected ads",
   "transcribing": "Transcribing…",
+  "transcription_failed": "The transcript couldn't be made. Try again.",
   "upload_transcript": "Upload transcript",
   "upload_transcript_hint": "You can upload a transcript of your own: a .txt, .vtt or .srt file, up to 5 MB. Only you see it.",
   "replace_transcript": "Replace upload",

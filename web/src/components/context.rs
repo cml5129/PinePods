@@ -637,6 +637,9 @@ pub struct UIState {
     pub app_offline_mode: Option<bool>,
     pub local_download_increment: Option<i32>,
     pub episode_chapters: Option<Vec<Chapter>>,
+    /// Where those are from, and whether their times may be off (see `Podcasting2Data`).
+    pub episode_chapters_from: Option<String>,
+    pub episode_chapters_approximate: bool,
     pub current_chapter_index: Option<usize>,
     // Auto-skip ranges (silence #727; later ads #790) for the currently-playing episode.
     pub skip_segments: Option<Vec<crate::requests::pod_req::SkipSegment>>,

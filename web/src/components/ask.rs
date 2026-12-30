@@ -357,6 +357,14 @@ pub fn episode_summary(props: &EpisodeSummaryProps) -> Html {
     }
 }
 
+/// The page behind the player is this episode's.
+fn page_is_about(episode_id: i32) -> bool {
+    let Some(location) = web_sys::window().map(|w| w.location()) else { return false };
+    let query = location.search().unwrap_or_default();
+    let has = |part: &str| query.trim_start_matches('?').split('&').any(|p| p == part);
+    location.pathname().is_ok_and(|p| p == "/episode") && has(&format!("episode_id={episode_id}")) && !has("youtube=true")
+}
+
 /// Show the chapters that were just made, on the page and in the player.
 async fn show_chapters(episode_id: i32, on_page: impl Fn() -> bool) {
     let Some((server, api_key, user_id)) = creds() else { return };
@@ -366,6 +374,8 @@ async fn show_chapters(episode_id: i32, on_page: impl Fn() -> bool) {
     Dispatch::<UIState>::global().reduce_mut(|state| {
         if state.currently_playing.as_ref().is_some_and(|c| c.episode_id == episode_id) {
             state.episode_chapters = Some(data.chapters.clone());
+            state.episode_chapters_from = data.chapters_source.clone();
+            state.episode_chapters_approximate = data.chapters_approximate;
         }
         if on_page {
             state.episode_page_chapters = Some(data.chapters);
@@ -384,6 +394,9 @@ pub struct EpisodeChaptersProps {
     /// Their times may be off.
     #[prop_or_default]
     pub approximate: bool,
+    /// Shown over the player, where the page behind can be about something else.
+    #[prop_or_default]
+    pub in_player: bool,
     /// Told whether there is anything to show.
     #[prop_or_default]
     pub on_offer: Callback<bool>,
@@ -398,7 +411,7 @@ pub fn episode_chapters(props: &EpisodeChaptersProps) -> Html {
     let chapters = use_state(|| None::<Chapters>);
     let round = use_state(|| 0u32);
     let here = use_mut_ref(|| true);
-    let id = props.episode_id;
+    let (id, in_player) = (props.episode_id, props.in_player);
     {
         let here = here.clone();
         use_effect_with((), move |_| move || *here.borrow_mut() = false);
@@ -412,7 +425,7 @@ pub fn episode_chapters(props: &EpisodeChaptersProps) -> Html {
                 if let Ok(now) = ask_req::call_get_chapters(id).await {
                     let was_running = chapters.as_ref().is_some_and(|c| c.status == "running");
                     if was_running && now.status == "ready" {
-                        show_chapters(id, || *here.borrow()).await;
+                        show_chapters(id, || *here.borrow() && (!in_player || page_is_about(id))).await;
                     }
                     chapters.set(Some(now));
                 }

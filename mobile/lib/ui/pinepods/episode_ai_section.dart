@@ -503,6 +503,10 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
           Text(L.of(context)!.transcribing),
         ],
       ));
+    } else if (_transcript?.status == 'failed') {
+      children.add(const SizedBox(height: 12));
+      children.add(Text(L.of(context)!.transcription_failed,
+          style: theme.textTheme.bodySmall!.copyWith(color: theme.colorScheme.error)));
     }
 
     return Column(

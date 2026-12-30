@@ -178,6 +178,22 @@ void main() {
     expect(find.text('AI'), findsNothing);
   });
 
+  testMenu('a transcript that fails says so and can be tried again', (tester) async {
+    await open(tester);
+    await tester.tap(find.text('AI'));
+    await settle(tester);
+    await tester.tap(find.text('Transcribe'));
+    await settle(tester);
+    transcript = {'source': 'whisper', 'status': 'failed'};
+    await tester.pump(const Duration(seconds: 10));
+    await settle(tester);
+    expect(find.text('Transcribing…'), findsNothing);
+    expect(find.textContaining("couldn't be made"), findsOneWidget);
+    await tester.tap(find.text('Transcribe'));
+    await settle(tester);
+    expect(posted.where((p) => p == 'transcribe_episode'), hasLength(2));
+  });
+
   testMenu('transcribing there brings the chapters, also to the player', (tester) async {
     await open(tester);
     await tester.tap(find.text('AI'));

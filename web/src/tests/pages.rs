@@ -13,6 +13,7 @@ use yewdux::prelude::*;
 
 use crate::components::context::{AppState, NotificationState, UIState};
 use crate::components::app_drawer::App_drawer;
+use crate::components::player_ai::{AiButton, AiMenu};
 use crate::components::ask::{AskSearchEntry, AskState, AskWatcher, EpisodeChapters, EpisodeSummary, PodcastAsk};
 use crate::components::audio::AudioPlayerProps;
 use crate::components::clips::ClipOverlays;
@@ -54,6 +55,7 @@ const SERVER: &str = "http://pinepods.test";
 enum Page {
     Ask,
     AskEntries,
+    PlayerAi,
     Discover,
     Downloads,
     Episode,
@@ -86,6 +88,22 @@ struct HarnessProps {
     page: Page,
 }
 
+/// The player's AI button and the menu it opens, as the player shows them.
+#[function_component(PlayerAi)]
+fn player_ai() -> Html {
+    let open = use_state(|| None::<crate::requests::pod_req::AiStatus>);
+    let episode = crate::requests::episode::Episode { episodeid: 11, episodetitle: "Loaves".to_string(), ..Default::default() };
+    html! {
+        <>
+            <AiButton episode_id={11} on_open={{ let open = open.clone(); Callback::from(move |s| open.set(Some(s))) }} />
+            if let Some(status) = (*open).clone() {
+                <AiMenu {episode} {status} on_chapters={Callback::noop()}
+                    on_close={{ let open = open.clone(); Callback::from(move |_: ()| open.set(None)) }} />
+            }
+        </>
+    }
+}
+
 #[function_component(Harness)]
 fn harness(props: &HarnessProps) -> Html {
     let page = match props.page {
@@ -100,6 +118,7 @@ fn harness(props: &HarnessProps) -> Html {
                 <PodcastAsk podcast_id={3} />
             </>
         },
+        Page::PlayerAi => html! { <><AskWatcher /><PlayerAi /></> },
         Page::Discover => html! { <Discover /> },
         Page::Downloads => html! { <Downloads /> },
         Page::Episode => html! { <><AskWatcher /><Episode /></> },
@@ -1821,6 +1840,60 @@ async fn chapters_show_on_the_page_once_they_are_made() {
     let titles: Vec<&str> = made.episode_page_chapters.iter().flatten().map(|c| c.title.as_str()).collect();
     assert_eq!(titles, ["Hello", "Bread"]);
     assert_eq!((made.episode_page_chapters_from.as_deref(), made.episode_page_chapters_approximate), (Some("generated"), true));
+}
+
+/// Open the player's AI menu and wait until it shows `expected`.
+async fn player_ai_shows(routes: Value, expected: &[&str]) -> String {
+    let state = Dispatch::<UIState>::global();
+    state.reduce_mut(|s| (s.episode_chapters, s.episode_transcript) = (None, None));
+    answer_api_with(routes);
+    sign_in();
+    let (root, app) = render(Page::PlayerAi).await;
+    root.query_selector("button").unwrap().expect("the AI button").dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    let shown = text_once_shown(&root, expected).await;
+    close(root, app);
+    sign_out();
+    for e in expected {
+        assert_shows(&shown, e);
+    }
+    shown
+}
+
+const AI_READY: &str = r#"{ "available": true, "enabled": true, "connected": true, "transcription_ready": true,
+    "ad_detection_available": true, "ask_ready": true, "ask_remote": false }"#;
+
+#[wasm_bindgen_test]
+async fn the_players_ai_menu_starts_with_a_transcript() {
+    let routes = ask_ready(json!({
+        "/api/data/ai_status": serde_json::from_str::<Value>(AI_READY).unwrap(),
+        "/api/data/episode_transcript": { "transcript": null, "uploaded": null },
+        "/api/data/ask/summary": { "episode_id": 11, "status": "no_transcript" },
+        "/api/data/ask/chapters": { "episode_id": 11, "status": "no_transcript" },
+    }));
+    let shown = player_ai_shows(routes, &["Loaves", "Generate with AI", "Detect ads with AI", "Make a transcript first"]).await;
+    assert!(!shown.contains("Summarise") && !shown.contains("Make chapters"), "{shown}");
+    assert!(!shown.contains("Upload a transcript"), "{shown}");
+}
+
+#[wasm_bindgen_test]
+async fn the_players_ai_menu_offers_everything_once_there_is_a_transcript() {
+    let routes = ask_ready(json!({
+        "/api/data/ai_status": serde_json::from_str::<Value>(AI_READY).unwrap(),
+        "/api/data/episode_transcript": { "transcript": { "source": "ai", "status": "complete", "full_text": "Hello" }, "uploaded": null },
+    }));
+    let shown = player_ai_shows(routes, &["Summarise", "Ask about this episode", "Make chapters", "Detect ads with AI"]).await;
+    assert!(!shown.contains("Make a transcript first"), "{shown}");
+}
+
+#[wasm_bindgen_test]
+async fn the_player_has_no_ai_button_without_ai() {
+    answer_api_with(json!({ "/api/data/ai_status": { "available": false, "enabled": false } }));
+    sign_in();
+    let (root, app) = render(Page::PlayerAi).await;
+    let button = root.query_selector("button").unwrap().is_some();
+    close(root, app);
+    sign_out();
+    assert!(!button);
 }
 
 fn plays(episode_id: i32) {
