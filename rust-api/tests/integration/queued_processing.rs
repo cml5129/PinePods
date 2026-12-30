@@ -250,17 +250,25 @@ async fn older_episodes_are_transcribed_and_divided_only_when_the_podcast_asks_f
     run().await;
     assert_eq!(made().await, 2, "nothing is done twice");
 
+    // Many can arrive at once, when a feed moves: they take their turn in the run too.
+    app.feed("ads.xml", &feed(&app, 5));
+    app.refresh().await;
+    settle().await;
+    assert_eq!(made().await, 2);
+    run().await;
+    assert_eq!(made().await, 4);
+
     // Old transcripts get chapters too, but only for such a podcast.
     exec(&app, r#"UPDATE "EpisodeTranscripts" SET CreatedAt = '2020-01-01 00:00:00'"#).await;
     let since = chrono::Utc::now().naive_utc() - chrono::Duration::days(2);
     let due = || async { app.state.db_pool.episodes_to_divide(since).await.unwrap().len() };
-    assert_eq!(due().await, 2);
+    assert_eq!(due().await, 4);
     let add = format!(
         r#"INSERT INTO "EpisodeChapters" (EpisodeID, UserID, Source, SourceVersion, Chapters, CreatedAt) VALUES ({}, NULL, 'generated', 'v', '[]', '2020-01-01 00:00:00')"#,
         episodes[0].id()
     );
     exec(&app, &add).await;
-    assert_eq!(due().await, 1, "not those that have them");
+    assert_eq!(due().await, 3, "not those that have them");
     auto_transcribe(&app, &user, pod, json!({ "enabled": true, "older": false })).await;
     assert_eq!(due().await, 0);
 }

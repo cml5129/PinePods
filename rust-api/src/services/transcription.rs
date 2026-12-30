@@ -690,10 +690,15 @@ async fn wanted(db_pool: &DatabasePool, media: MediaRef, when: When) -> Wanted {
 /// Auto-transcribe hook for a newly arrived episode or video. When an opted-in subscription also
 /// auto-downloads and the episode is `downloading` (not when only the newest are kept and it isn't
 /// one), this waits for the download instead ([`after_download`]), so the transcript and ad times
-/// come from the copy that gets played.
+/// come from the copy that gets played. Podcasts that also want their older episodes are left to
+/// [`auto_processing::transcribe_older`], which runs every few minutes.
 pub fn maybe_transcribe_new_episode(db_pool: DatabasePool, media: MediaRef, downloading: bool) {
     tokio::spawn(async move {
         if !ai_client::transcription_active(&db_pool).await {
+            return;
+        }
+        // One at a time there: a feed that moved can bring its whole history at once.
+        if auto_processing::takes_older(&db_pool, media).await.unwrap_or(false) {
             return;
         }
         let wanted = wanted(&db_pool, media, When::Arrived).await;

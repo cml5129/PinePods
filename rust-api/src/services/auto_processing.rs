@@ -242,6 +242,19 @@ pub async fn transcribe_older(db: &DatabasePool, held: &Held) -> AppResult<()> {
     Ok(())
 }
 
+/// Whether [`transcribe_older`] will get to this episode.
+pub async fn takes_older(db: &DatabasePool, media: MediaRef) -> AppResult<bool> {
+    let MediaRef::Episode(episode_id) = media else { return Ok(false) };
+    Ok(fetch_optional!(
+        db,
+        r#"SELECT p.podcastid AS podcastid FROM "Episodes" e JOIN "Podcasts" p ON p.feedid = e.feedid
+           WHERE e.episodeid = $1 AND p.autotranscribe = TRUE AND p.autotranscribeolder = TRUE AND p.autoqueuedonly = FALSE"#,
+        [episode_id],
+        |r| r.int("podcastid")?
+    )
+    .is_some())
+}
+
 async fn older_episodes(db: &DatabasePool) -> AppResult<Vec<i32>> {
     Ok(fetch_all!(
         db,
