@@ -22,7 +22,9 @@ import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
 import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:pinepods_mobile/services/notes/listening_notes_store.dart';
 import 'package:pinepods_mobile/entities/listening_note.dart';
+import 'package:pinepods_mobile/services/ask/ask_service.dart';
 import 'package:pinepods_mobile/ui/pinepods/ask.dart';
+import 'package:pinepods_mobile/ui/pinepods/playing_ai_menu.dart';
 import 'package:pinepods_mobile/ui/pinepods/clips.dart';
 import 'package:pinepods_mobile/ui/pinepods/listening_notes.dart';
 import 'package:pinepods_mobile/ui/podcast/player_position_controls.dart';
@@ -964,6 +966,7 @@ class _ActionRow extends StatelessWidget {
                 onTap: () => clipCurrentMoment(context),
               ),
       ),
+      _AiAction(accent: accent),
       _Action(
         label: l.up_next_queue_label,
         accent: accent,
@@ -978,6 +981,43 @@ class _ActionRow extends StatelessWidget {
       children: [for (final action in actions) Flexible(child: action)],
     );
   }
+}
+
+/// Opens what AI can do with the playing episode, while the server has any.
+class _AiAction extends StatefulWidget {
+  final Color accent;
+
+  const _AiAction({required this.accent});
+
+  @override
+  State<_AiAction> createState() => _AiActionState();
+}
+
+class _AiActionState extends State<_AiAction> {
+  @override
+  void initState() {
+    super.initState();
+    // An admin may just have set it up.
+    unawaited(AskService.instance.refresh());
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<AskFeature>(
+        valueListenable: AskService.instance.feature,
+        builder: (context, feature, _) => !feature.ai || playingNoteTarget() == null
+            ? const SizedBox.shrink()
+            : _Action(
+                label: L.of(context)!.ai_menu_label,
+                semanticLabel: L.of(context)!.ai_features_title,
+                accent: widget.accent,
+                icon: const Icon(PhosphorIconsRegular.sparkle, size: 22),
+                onTap: () => _showDraggableSheet(
+                  context,
+                  title: L.of(context)!.ai_features_title,
+                  builder: (context, controller) => PlayingAiMenu(controller: controller),
+                ),
+              ),
+      );
 }
 
 class _Action extends StatelessWidget {
@@ -1010,7 +1050,7 @@ class _Action extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 1, vertical: 6),
           child: IconTheme.merge(
             data: IconThemeData(color: color),
             child: DefaultTextStyle.merge(
@@ -1020,12 +1060,16 @@ class _Action extends StatelessWidget {
                 children: [
                   SizedBox(height: 26, child: Center(child: icon)),
                   const SizedBox(height: 4),
-                  Text(
-                    label,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.labelSmall!.copyWith(color: color, letterSpacing: 0.2, height: 1.15),
+                  // Smaller rather than broken inside a word, where many share the row.
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      label.replaceFirst(' ', '\n'),
+                      maxLines: 2,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.labelSmall!
+                          .copyWith(color: color, fontSize: 10, letterSpacing: 0.1, height: 1.15),
+                    ),
                   ),
                 ],
               ),

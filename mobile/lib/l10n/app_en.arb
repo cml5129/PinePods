@@ -553,6 +553,7 @@
   "auto_play_next_enabled": "Auto-play next enabled",
   "auto_play_next_disabled": "Auto-play next disabled",
   "ai_features_title": "AI Features",
+  "ai_menu_label": "AI",
   "auto_transcribe": "Auto-transcribe",
   "auto_transcribe_description": "Transcribe new episodes automatically as they arrive.",
   "auto_queued_only": "Only queued episodes",

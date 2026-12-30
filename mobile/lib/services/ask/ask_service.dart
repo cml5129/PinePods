@@ -18,13 +18,16 @@ class AskFeature {
   /// The model runs on a server the admin set up, so questions and passages go there.
   final bool remote;
 
-  const AskFeature({this.ready = false, this.remote = false});
+  /// The server has any AI at all, if only for transcripts.
+  final bool ai;
+
+  const AskFeature({this.ready = false, this.remote = false, this.ai = false});
 
   @override
-  bool operator ==(Object other) => other is AskFeature && other.ready == ready && other.remote == remote;
+  bool operator ==(Object other) => other is AskFeature && other.ready == ready && other.remote == remote && other.ai == ai;
 
   @override
-  int get hashCode => Object.hash(ready, remote);
+  int get hashCode => Object.hash(ready, remote, ai);
 }
 
 class AskException implements Exception {
@@ -310,7 +313,11 @@ class AskService {
           .timeout(const Duration(seconds: 15));
       if (server != _server || key != _apiKey) return;
       final status = response.statusCode == 200 ? jsonDecode(response.body) as Map<String, dynamic> : const {};
-      feature.value = AskFeature(ready: status['ask_ready'] == true, remote: status['ask_remote'] == true);
+      feature.value = AskFeature(
+        ready: status['ask_ready'] == true,
+        remote: status['ask_remote'] == true,
+        ai: status['available'] == true,
+      );
     } catch (_) {
       // Offline, most likely.
     }
@@ -337,7 +344,7 @@ class AskService {
     }
     if (response.statusCode == 200) return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
     if (response.statusCode == 503 || response.statusCode == 405) {
-      feature.value = const AskFeature();
+      feature.value = AskFeature(ai: feature.value.ai);
       throw const AskException(gone: true);
     }
     String? message;
