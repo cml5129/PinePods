@@ -2290,6 +2290,9 @@ impl DatabasePool {
                 let result = query.execute(pool).await?;
                 let changed = result.rows_affected() > 0;
                 if changed && rekey {
+                    if let Err(e) = self.readdress_feed(podcast_id).await {
+                        warn!("Moving the feed of podcast {} to its new address failed: {}", podcast_id, e);
+                    }
                     self.link_feed_or_warn(podcast_id).await;
                 }
                 Ok(changed)
@@ -2380,6 +2383,9 @@ impl DatabasePool {
                 let result = query.execute(pool).await?;
                 let changed = result.rows_affected() > 0;
                 if changed && rekey {
+                    if let Err(e) = self.readdress_feed(podcast_id).await {
+                        warn!("Moving the feed of podcast {} to its new address failed: {}", podcast_id, e);
+                    }
                     self.link_feed_or_warn(podcast_id).await;
                 }
                 Ok(changed)

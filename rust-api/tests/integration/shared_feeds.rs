@@ -5,6 +5,8 @@
 use pinepods_api::handlers::refresh;
 use pinepods_api::services::sync::SyncOrigin;
 
+use serde_json::json;
+
 use crate::harness::*;
 
 async fn feed_of(app: &TestApp, pod: i32) -> Option<i64> {
@@ -105,6 +107,62 @@ async fn a_new_address_moves_the_subscription_to_that_feed() {
     let url_sql = format!(r#"SELECT FeedURL FROM "Feeds" WHERE FeedID = {new}"#);
     assert_eq!(text(&app, &url_sql).await.as_deref(), Some("https://example.invalid/new.xml"));
     assert_eq!(app.db().link_unlinked_feeds().await.unwrap(), 0);
+}
+
+async fn edit_address(app: &TestApp, user: &TestUser, pod: i32, url: &str) {
+    let body = json!({"user_id": user.id, "podcast_id": pod, "feed_url": url});
+    app.put("/api/data/update_podcast_info").key(user).json(&body).send().await.ok_json();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn editing_the_address_keeps_the_episodes() {
+    let app = TestApp::new().await;
+    let alice = app.user("alice").await;
+    let url = app.feed("old.xml", &Feed::with_episodes("Show", 2));
+    let pod = app.subscribe(&alice, &url, 2).await;
+    let feed = feed_of(&app, pod).await;
+    let ids = format!(r#"SELECT SUM(EpisodeID) FROM "Episodes" WHERE FeedID = {} AND EpisodeTitle <> 'Episode 3'"#, feed.unwrap());
+    let before = int(&app, &ids).await;
+    exec(&app, &format!(r#"UPDATE "Podcasts" SET AutoQueue = TRUE WHERE PodcastID = {pod}"#)).await;
+    let queued = r#"SELECT COUNT(*) FROM "EpisodeQueue""#;
+
+    // The new address has the same episodes and one more.
+    let new = app.feed("new.xml", &Feed::with_episodes("Show", 3));
+    edit_address(&app, &alice, pod, &new).await;
+    assert_eq!(feed_of(&app, pod).await, feed, "still the same feed");
+    assert_eq!(app.episodes(&alice, pod).await.len(), 2, "nothing is lost before the refresh");
+    assert_eq!(app.db().link_unlinked_feeds().await.unwrap(), 0);
+
+    assert!(matches!(refresh::refresh_podcast_now(&app.state, alice.id, pod).await.unwrap(), refresh::PodcastRefresh::Done(_)));
+    assert!(!app.fixtures().hits("new.xml").is_empty(), "fetched from the new address");
+    assert_eq!(app.episodes(&alice, pod).await.len(), 3);
+    assert_eq!(int(&app, &ids).await, before, "the old episodes are the same rows");
+    assert_eq!(feeds(&app).await, 1);
+    assert_eq!(int(&app, queued).await, Some(0), "the new address's back catalogue isn't new");
+
+    app.feed("new.xml", &Feed::with_episodes("Show", 4));
+    assert!(matches!(refresh::refresh_podcast_now(&app.state, alice.id, pod).await.unwrap(), refresh::PodcastRefresh::Done(_)));
+    assert_eq!(int(&app, queued).await, Some(1), "later episodes are");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn editing_the_address_leaves_other_subscribers_and_feeds_alone() {
+    let app = TestApp::new().await;
+    let (alice, bob) = (app.user("alice").await, app.user("bob").await);
+    let shared = app.feed("shared.xml", &Feed::with_episodes("Shared", 1));
+    let taken = app.feed("taken.xml", &Feed::with_episodes("Taken", 1));
+    let a = app.subscribe(&alice, &shared, 1).await;
+    let b = app.subscribe(&bob, &shared, 1).await;
+    let c = app.subscribe(&bob, &taken, 1).await;
+    let feed = feed_of(&app, b).await;
+
+    edit_address(&app, &alice, a, "https://example.invalid/mine.xml").await;
+    assert_eq!(feed_of(&app, b).await, feed);
+    assert_ne!(feed_of(&app, a).await, feed, "a shared feed keeps its address");
+
+    // Alice alone on her feed, moving to one that exists: she joins it.
+    edit_address(&app, &alice, a, &taken).await;
+    assert_eq!(feed_of(&app, a).await, feed_of(&app, c).await);
 }
 
 #[tokio::test(flavor = "multi_thread")]
