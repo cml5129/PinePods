@@ -2794,8 +2794,8 @@ pub fn episode_layout() -> Html {
             let podcast_id = *podcast_id;
             wasm_bindgen_futures::spawn_local(async move {
                 if let (Some(api_key), Some(server_name)) = (api_key, server_name) {
-                    let AutoTranscribe { enabled, queued_only } = setting;
-                    let request = AutoTranscribeRequest { podcast_id, user_id, enabled, queued_only };
+                    let AutoTranscribe { enabled, queued_only, older } = setting;
+                    let request = AutoTranscribeRequest { podcast_id, user_id, enabled, queued_only, older };
                     if let Err(e) =
                         call_adjust_auto_transcribe(&server_name, &api_key, &request).await
                     {
@@ -2805,6 +2805,7 @@ pub fn episode_layout() -> Html {
             });
         })
     };
+    let takes_older = !auto_transcribe_val.queued_only && auto_transcribe_val.older == Some(true);
     let auto_transcribe_toggle = {
         let set = set_auto_transcribe.clone();
         Callback::from(move |_: MouseEvent| set.emit(AutoTranscribe { enabled: !auto_transcribe_val.enabled, ..auto_transcribe_val }))
@@ -2812,8 +2813,9 @@ pub fn episode_layout() -> Html {
     let auto_transcribe_when = {
         let set = set_auto_transcribe.clone();
         Callback::from(move |e: Event| {
-            let queued_only = e.target_unchecked_into::<web_sys::HtmlSelectElement>().value() == "queued";
-            set.emit(AutoTranscribe { queued_only, ..auto_transcribe_val });
+            let when = e.target_unchecked_into::<web_sys::HtmlSelectElement>().value();
+            let older = auto_transcribe_val.older.map(|_| when == "all");
+            set.emit(AutoTranscribe { queued_only: when == "queued", older, ..auto_transcribe_val });
         })
     };
 
@@ -3443,14 +3445,18 @@ pub fn episode_layout() -> Html {
                             <span class="toggle-track"><span class="toggle-thumb"></span></span>
                         </span>
                     </label>
-                    if auto_transcribe_val.enabled && !transcribe_all && all_queued_only.is_some() {
+                    if auto_transcribe_val.enabled && all_queued_only.is_some()
+                        && (!transcribe_all || (auto_transcribe_val.older.is_some() && !is_youtube_podcast)) {
                         <div class="pm-setting pm-setting--stack">
                             <div class="pm-setting-text">
                                 <label class="pm-setting-title" for="auto-transcribe-when">{ label_text(&i18n.t("episodes_layout.auto_when")) }</label>
                                 <span class="pm-setting-desc">{ &i18n.t("episodes_layout.auto_when_desc") }</span>
                             </div>
                             <select id="auto-transcribe-when" class="select" onchange={auto_transcribe_when}>
-                                <option value="new" selected={!auto_transcribe_val.queued_only}>{ &i18n.t("episodes_layout.auto_when_new") }</option>
+                                <option value="new" selected={!auto_transcribe_val.queued_only && !takes_older}>{ &i18n.t("episodes_layout.auto_when_new") }</option>
+                                if auto_transcribe_val.older.is_some() && !is_youtube_podcast {
+                                    <option value="all" selected={takes_older}>{ &i18n.t("episodes_layout.auto_when_all") }</option>
+                                }
                                 <option value="queued" selected={auto_transcribe_val.queued_only}>{ &i18n.t("episodes_layout.auto_when_queued") }</option>
                             </select>
                         </div>

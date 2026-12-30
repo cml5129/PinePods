@@ -569,7 +569,7 @@ fn an_uploaded_transcript_is_read_and_shown_as_text() {
 fn auto_transcribe_without_a_mode_means_new_episodes() {
     use crate::requests::pod_req::AutoTranscribe;
     let old: AutoTranscribe = serde_json::from_str(r#"{"enabled": true}"#).unwrap();
-    assert!(old.enabled && !old.queued_only);
+    assert!(old.enabled && !old.queued_only && old.older.is_none());
 }
 
 mod clips {

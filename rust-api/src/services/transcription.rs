@@ -646,31 +646,35 @@ pub async fn get_episode_transcript_srt(
 }
 
 /// Update a podcast's auto-transcribe opt-in (owner-scoped, like the silence-trim setter), and
-/// whether its automatic transcripts and ad detection are only for queued episodes; `None` keeps
-/// that.
+/// whether its automatic transcripts and ad detection are only for queued episodes, or also for the
+/// ones already there; `None` keeps that.
 pub async fn set_auto_transcribe(
     db_pool: &DatabasePool,
     podcast_id: i32,
     user_id: i32,
     enabled: bool,
     queued_only: Option<bool>,
+    older: Option<bool>,
 ) -> AppResult<()> {
     execute!(
         db_pool,
-        r#"UPDATE "Podcasts" SET autotranscribe = $1, autoqueuedonly = COALESCE($2, autoqueuedonly)
-           WHERE podcastid = $3 AND userid = $4"#,
-        [enabled, queued_only, podcast_id, user_id]
+        r#"UPDATE "Podcasts" SET autotranscribe = $1, autoqueuedonly = COALESCE($2, autoqueuedonly),
+                  autotranscribeolder = COALESCE($3, autotranscribeolder)
+           WHERE podcastid = $4 AND userid = $5"#,
+        [enabled, queued_only, older, podcast_id, user_id]
     );
     Ok(())
 }
 
-/// A podcast's auto-transcribe setting, and whether it is only for queued episodes.
-pub async fn get_auto_transcribe(db_pool: &DatabasePool, podcast_id: i32) -> AppResult<(bool, bool)> {
+/// A podcast's auto-transcribe setting, whether it is only for queued episodes, and whether it also
+/// covers the ones already there.
+pub async fn get_auto_transcribe(db_pool: &DatabasePool, podcast_id: i32) -> AppResult<(bool, bool, bool)> {
     Ok(fetch_optional!(
         db_pool,
-        r#"SELECT autotranscribe AS enabled, autoqueuedonly AS queuedonly FROM "Podcasts" WHERE podcastid = $1"#,
+        r#"SELECT autotranscribe AS enabled, autoqueuedonly AS queuedonly, autotranscribeolder AS older
+           FROM "Podcasts" WHERE podcastid = $1"#,
         [podcast_id],
-        |r| (r.flag("enabled")?, r.flag("queuedonly")?)
+        |r| (r.flag("enabled")?, r.flag("queuedonly")?, r.flag("older")?)
     )
     .unwrap_or_default())
 }
@@ -686,10 +690,15 @@ async fn wanted(db_pool: &DatabasePool, media: MediaRef, when: When) -> Wanted {
 /// Auto-transcribe hook for a newly arrived episode or video. When an opted-in subscription also
 /// auto-downloads and the episode is `downloading` (not when only the newest are kept and it isn't
 /// one), this waits for the download instead ([`after_download`]), so the transcript and ad times
-/// come from the copy that gets played.
+/// come from the copy that gets played. Podcasts that also want their older episodes are left to
+/// [`auto_processing::transcribe_older`], which runs every few minutes.
 pub fn maybe_transcribe_new_episode(db_pool: DatabasePool, media: MediaRef, downloading: bool) {
     tokio::spawn(async move {
         if !ai_client::transcription_active(&db_pool).await {
+            return;
+        }
+        // One at a time there: a feed that moved can bring its whole history at once.
+        if auto_processing::takes_older(&db_pool, media).await.unwrap_or(false) {
             return;
         }
         let wanted = wanted(&db_pool, media, When::Arrived).await;

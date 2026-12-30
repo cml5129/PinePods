@@ -30,7 +30,7 @@ const MOST_PER_PART: usize = 12;
 const SECONDS_PER_CHAPTER: f64 = 180.0;
 const CHAPTERS: (usize, usize) = (3, 40);
 /// Transcripts older than this aren't divided unasked, so turning that on doesn't start on
-/// everything there is.
+/// everything there is. Podcasts whose older episodes are transcribed unasked are the exception.
 const DUE_DAYS: i64 = 2;
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]

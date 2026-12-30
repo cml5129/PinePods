@@ -4412,6 +4412,10 @@ pub struct AutoTranscribeRequest {
     /// Left as it is when absent.
     #[serde(default)]
     pub queued_only: Option<bool>,
+    /// Also transcribe the episodes that are already there, newest first. Has no effect with
+    /// `queued_only`. Left as it is when absent.
+    #[serde(default)]
+    pub older: Option<bool>,
 }
 
 #[utoipa::path(
@@ -4441,7 +4445,7 @@ pub async fn adjust_auto_transcribe(
     }
 
     crate::services::transcription::set_auto_transcribe(
-        &state.db_pool, request.podcast_id, request.user_id, request.enabled, request.queued_only,
+        &state.db_pool, request.podcast_id, request.user_id, request.enabled, request.queued_only, request.older,
     )
     .await?;
 
@@ -4481,9 +4485,9 @@ pub async fn get_auto_transcribe(
     }
 
     crate::handlers::require_podcast_owner(&state, query.user_id, query.podcast_id).await?;
-    let (enabled, queued_only) = crate::services::transcription::get_auto_transcribe(&state.db_pool, query.podcast_id).await?;
+    let (enabled, queued_only, older) = crate::services::transcription::get_auto_transcribe(&state.db_pool, query.podcast_id).await?;
 
-    Ok(Json(serde_json::json!({ "enabled": enabled, "queued_only": queued_only })))
+    Ok(Json(serde_json::json!({ "enabled": enabled, "queued_only": queued_only, "older": older })))
 }
 
 // ---- Silence-trim / skip-segment endpoints (#727) ----

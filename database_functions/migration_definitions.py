@@ -10463,3 +10463,30 @@ def migration_170_startup_scan_indexes(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+# This fork's own migrations count from 900, so they never share a number with upstream's.
+@register_migration(
+    "900",
+    "auto_transcribe_older",
+    "Podcasts.AutoTranscribeOlder: automatic transcription also covers the episodes already there",
+    requires=["001", "144"],
+    sqlite=True,
+)
+def migration_900_auto_transcribe_older(conn, db_type: str) -> None:
+    """Off by default: a long back catalogue can take days."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Podcasts")')
+            if "autotranscribeolder" not in {row[1].lower() for row in cursor.fetchall()}:
+                cursor.execute('ALTER TABLE "Podcasts" ADD COLUMN autotranscribeolder BOOLEAN NOT NULL DEFAULT 0')
+        elif not _column_exists(cursor, db_type, "Podcasts", "AutoTranscribeOlder"):
+            table = '"Podcasts"' if db_type == "postgresql" else "Podcasts"
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN AutoTranscribeOlder BOOLEAN NOT NULL DEFAULT FALSE")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

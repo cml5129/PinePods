@@ -9406,7 +9406,7 @@
             }
           },
           "400": {
-            "description": "Bad number of days, or too many links"
+            "description": "Bad number of days, a clip too long to share, or too many links"
           },
           "401": {
             "description": "Invalid or missing API key"
@@ -20647,6 +20647,13 @@
               "null"
             ],
             "description": "Transcribe (and detect ads) only for episodes added to the queue, not for every new one.\nLeft as it is when absent."
+          },
+          "older": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Also transcribe the episodes that are already there, newest first. Has no effect with\n`queued_only`. Left as it is when absent."
           }
         }
       },

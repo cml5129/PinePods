@@ -580,7 +580,9 @@ impl DatabasePool {
             r#"SELECT e.episodeid AS episodeid, MIN(p.userid) AS userid FROM "EpisodeTranscripts" t
                JOIN "Episodes" e ON e.episodeid = t.episodeid
                JOIN "Podcasts" p ON p.feedid = e.feedid
-               WHERE t.source = 'generated' AND t.status = 'complete' AND t.createdat > $1
+               WHERE t.source = 'generated' AND t.status = 'complete'
+                 AND (t.createdat > $1 OR (p.autotranscribe = TRUE AND p.autotranscribeolder = TRUE
+                      AND NOT EXISTS (SELECT 1 FROM "EpisodeChapters" m WHERE m.episodeid = e.episodeid AND m.source = 'generated')))
                  AND (e.chaptersurl IS NULL OR e.chaptersurl = '') AND e.inlinechapters IS NULL
                  AND NOT EXISTS (SELECT 1 FROM "EpisodeChapters" c WHERE c.episodeid = e.episodeid AND c.source = 'embedded')
                GROUP BY e.episodeid ORDER BY e.episodeid DESC"#,
